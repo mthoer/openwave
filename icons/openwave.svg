@@ -1,5 +1,18 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none" role="img" aria-labelledby="title desc">
-  <title id="title">OpenWave — Routed W</title>
-  <desc id="desc">A continuous asymmetric W with rounded bends, unequal troughs and a short horizontal output. Mint #BAF2D8 on a transparent background.</desc>
-  <path d="M 32 55 L 61 174 C 67 197 85 195 92 173 L 116 103 L 140 157 C 149 180 171 179 179 154 L 201 87 C 204 78 210 74 220 74 H 238" stroke="#BAF2D8" stroke-width="28" stroke-linecap="butt" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="title desc">
+  <title id="title">OpenWave</title>
+  <desc id="desc">The routed W of OpenWave on a dark rounded tile. Its stroke runs through the mix colours of the console: blue, green and pink.</desc>
+  <defs>
+    <linearGradient id="face" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#253048"/>
+      <stop offset="1" stop-color="#141a28"/>
+    </linearGradient>
+    <linearGradient id="mixes" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#4ea1ff"/>
+      <stop offset="0.5" stop-color="#3ccf91"/>
+      <stop offset="1" stop-color="#f472b6"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="12" width="112" height="108" rx="26" fill="#0a0e16"/>
+  <rect x="8" y="8" width="112" height="106" rx="26" fill="url(#face)"/>
+  <path transform="translate(15.5 16) scale(0.36)" d="M 32 55 L 61 174 C 67 197 85 195 92 173 L 116 103 L 140 157 C 149 180 171 179 179 154 L 201 87 C 204 78 210 74 220 74 H 238" fill="none" stroke="url(#mixes)" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
