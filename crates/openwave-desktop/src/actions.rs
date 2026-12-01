@@ -215,3 +215,24 @@ fn command(name: &str, value: &Variant) -> Result<AppCommand> {
         _ => return Err(OperationError::invalid("Unknown remote action")),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reset_device_action_checks_type_and_usb_address_range() {
+        let parsed = command("reset-device", &(5u32, 2u32, true).to_variant()).unwrap();
+        assert!(matches!(
+            parsed,
+            AppCommand::ResetDevice {
+                bus: 5,
+                address: 2,
+                only_if_unmuted: true
+            }
+        ));
+        assert!(command("reset-device", &(256u32, 2u32, false).to_variant()).is_err());
+        assert!(command("reset-device", &(5u32, 300u32, false).to_variant()).is_err());
+        assert!(command("reset-device", &"5:2".to_variant()).is_err());
+    }
+}

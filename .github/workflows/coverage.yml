@@ -1,0 +1,63 @@
+name: Coverage
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  llvm-cov:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install native build and test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libgtk-4-dev libadwaita-1-dev libusb-1.0-0-dev \
+            adwaita-icon-theme pipewire pipewire-bin pipewire-pulse wireplumber alsa-utils pulseaudio-utils \
+            swh-plugins bubblewrap apparmor rpm
+      - name: Allow Bubblewrap to create the private test namespaces
+        run: |
+          # Same scoped exception as the Tests workflow.
+          if [[ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]] &&
+             [[ $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns) == 1 ]]; then
+            sudo tee /etc/apparmor.d/bwrap >/dev/null <<'PROFILE'
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile bwrap /usr/bin/bwrap flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+            sudo apparmor_parser -r /etc/apparmor.d/bwrap
+          fi
+      - name: Install toolchain and cargo-llvm-cov
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal --component llvm-tools-preview
+          cargo install --locked cargo-llvm-cov@0.9.2
+      - name: Measure line coverage
+        # Informational: test failures are the Tests workflow's verdict.
+        # GTK widget tests need the isolated display harness and are not counted.
+        run: cargo llvm-cov --locked --workspace --ignore-run-fail --summary-only | tee coverage.txt
+      - name: Publish summary
+        run: |
+          {
+            echo '## Line coverage'
+            echo
+            echo '```'
+            grep -E '^(Filename|TOTAL)' coverage.txt
+            echo '```'
+            echo
+            echo '<details><summary>Per file</summary>'
+            echo
+            echo '```'
+            cat coverage.txt
+            echo '```'
+            echo '</details>'
+          } >> "$GITHUB_STEP_SUMMARY"
