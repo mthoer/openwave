@@ -1,0 +1,33 @@
+# Dependabot opens pull requests for outdated dependencies; security updates
+# for known advisories additionally require Dependabot alerts on the repository.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    # Let a release age before proposing it: freshly published versions are
+    # the usual vehicle for compromised packages.
+    cooldown:
+      default-days: 7
+    groups:
+      gtk-rs:
+        patterns:
+          - "gtk4*"
+          - "gdk4*"
+          - "gsk4*"
+          - "glib*"
+          - "gio*"
+          - "gobject*"
+          - "libadwaita*"
+          - "cairo*"
+          - "pango*"
+          - "graphene*"
+          - "gdk-pixbuf*"
+    open-pull-requests-limit: 5
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
