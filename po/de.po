@@ -786,6 +786,30 @@ msgstr "Automatisch"
 msgid "{output} (unavailable)"
 msgstr "{output} (nicht verfügbar)"
 
+#: crates/openwave-desktop/src/ui/mixes.rs
+msgid "Personal Mix"
+msgstr "Persönlich"
+
+#: crates/openwave-desktop/src/ui/mixes.rs
+msgid "What you hear"
+msgstr "Was Sie hören"
+
+#: crates/openwave-desktop/src/ui/mixes.rs
+msgid "Chat Mix"
+msgstr "Chat"
+
+#: crates/openwave-desktop/src/ui/mixes.rs
+msgid "Send to voice apps"
+msgstr "An Sprach-Apps"
+
+#: crates/openwave-desktop/src/ui/mixes.rs
+msgid "Record Mix"
+msgstr "Aufnahme"
+
+#: crates/openwave-desktop/src/ui/mixes.rs
+msgid "Send to OBS or a recorder"
+msgstr "An OBS oder einen Rekorder"
+
 #: crates/openwave-desktop/src/ui/sidebar.rs
 msgid "Device"
 msgstr "Gerät"
@@ -1017,3 +1041,87 @@ msgstr "Das Löschen der Einstellungen wurde angefordert."
 #: crates/openwave-desktop/src/ui/uninstall.rs
 msgid "Your settings and saved scenes were preserved."
 msgstr "Ihre Einstellungen und gespeicherten Szenen wurden beibehalten."
+
+#: crates/openwave-runtime/src/controller/native.rs
+msgid "Capture service status unavailable: {error}"
+msgstr "Status des Aufnahmedienstes nicht verfügbar: {error}"
+
+#: crates/openwave-runtime/src/controller/native.rs
+msgid "Sandbox: native host setup and capture service management are unavailable here."
+msgstr "Sandbox: Einrichtung des Hosts und Verwaltung des Aufnahmedienstes sind hier nicht verfügbar."
+
+#: crates/openwave-runtime/src/controller/native.rs
+msgid "Complete setup and Continue before controlling audio or devices"
+msgstr "Schließen Sie die Einrichtung ab und klicken Sie auf „Weiter“, bevor Sie Audio oder Geräte steuern"
+
+#: crates/openwave-runtime/src/service.rs
+msgid "Capture service is not installed"
+msgstr "Aufnahmedienst ist nicht installiert"
+
+#: crates/openwave-runtime/src/service.rs
+msgid "Capture service needs refresh"
+msgstr "Aufnahmedienst muss aktualisiert werden"
+
+#: crates/openwave-runtime/src/service.rs
+msgid "Capture service failed"
+msgstr "Aufnahmedienst ist fehlgeschlagen"
+
+#: crates/openwave-runtime/src/service.rs
+msgid "Capture service running"
+msgstr "Aufnahmedienst läuft"
+
+#: crates/openwave-runtime/src/service.rs
+msgid "Capture service stopped"
+msgstr "Aufnahmedienst ist gestoppt"
+
+#: crates/openwave-runtime/src/service.rs
+msgid "Administrator must configure wavexlr-audio; OpenWave does not install privileged runit services"
+msgstr "wavexlr-audio muss vom Administrator eingerichtet werden; OpenWave installiert keine privilegierten runit-Dienste"
+
+#: crates/openwave-runtime/src/setup.rs
+msgid "Native USB permissions and the capture service must be configured on the host using a native OpenWave install. The Flatpak panel cannot install or remove them."
+msgstr "USB-Berechtigungen und der Aufnahmedienst müssen auf dem Host mit einer nativen OpenWave-Installation eingerichtet werden. Das Flatpak kann sie weder installieren noch entfernen."
+
+#: crates/openwave-runtime/src/setup.rs
+msgid "Setup required. {status}"
+msgstr "Einrichtung erforderlich. {status}"
+
+#: crates/openwave-runtime/src/setup.rs
+msgid "Already configured"
+msgstr "Bereits eingerichtet"
+
+#: crates/openwave-runtime/src/setup.rs
+msgid "USB permissions configured; reconnect the device"
+msgstr "USB-Berechtigungen eingerichtet; Gerät neu verbinden"
+
+#: crates/openwave-runtime/src/setup.rs
+msgid "WirePlumber rule installed; takes effect at the next WirePlumber start"
+msgstr "WirePlumber-Regel installiert; wirkt beim nächsten Start von WirePlumber"
+
+#: crates/openwave-runtime/src/setup.rs
+msgid "Mix sinks installed; takes effect at the next PipeWire start"
+msgstr "Mix-Ausgänge installiert; wirken beim nächsten Start von PipeWire"
+
+#: crates/openwave-runtime/src/setup.rs
+msgid "Existing administrator capture service retained"
+msgstr "Vorhandener Aufnahmedienst des Administrators beibehalten"
+
+#: crates/openwave-runtime/src/setup.rs
+msgid "Capture service configured"
+msgstr "Aufnahmedienst eingerichtet"
+
+#: crates/openwave-runtime/src/uninstall.rs
+msgid "Installation: {method}\nLocation: {location}\n"
+msgstr "Installation: {method}\nOrt: {location}\n"
+
+#: crates/openwave-runtime/src/uninstall.rs
+msgid "Settings and saved scenes are kept unless separately selected for deletion.\nShared dependencies, including PipeWire and GTK, are never removed.\n"
+msgstr "Einstellungen und gespeicherte Szenen bleiben erhalten, sofern sie nicht eigens zum Löschen ausgewählt werden.\nGemeinsam genutzte Abhängigkeiten wie PipeWire und GTK werden nie entfernt.\n"
+
+#: crates/openwave-runtime/src/uninstall.rs
+msgid "Note: {warning}"
+msgstr "Hinweis: {warning}"
+
+#: crates/openwave-runtime/src/uninstall.rs
+msgid "Cannot continue: {blocker}"
+msgstr "Fortfahren nicht möglich: {blocker}"

@@ -12,8 +12,37 @@ struct Catalog {
 }
 include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));
 
-/// The catalog for the first preferred language, as GLib orders LANGUAGE,
-/// LC_ALL, LC_MESSAGES and LANG. English, C or POSIX first means untranslated.
+/// The user's languages in gettext's order: LANGUAGE's list unless the
+/// locale is C or POSIX, then the first of LC_ALL, LC_MESSAGES and LANG. Each
+/// name is followed by its shorter forms: de_DE.UTF-8@euro, de_DE, de.
+fn preferred(env: impl Fn(&str) -> Option<String>) -> Vec<String> {
+    let set = |name: &str| env(name).filter(|value| !value.is_empty());
+    let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .find_map(set)
+        .unwrap_or_else(|| "C".into());
+    let mut names: Vec<String> = Vec::new();
+    if !matches!(locale.as_str(), "C" | "POSIX") {
+        if let Some(list) = set("LANGUAGE") {
+            names.extend(list.split(':').filter(|n| !n.is_empty()).map(str::to_owned));
+        }
+    }
+    names.push(locale);
+    let mut expanded = Vec::new();
+    for name in names {
+        let base = name.split(['.', '@']).next().unwrap_or_default().to_owned();
+        let language = base.split('_').next().unwrap_or_default().to_owned();
+        for variant in [name, base, language] {
+            if !variant.is_empty() && !expanded.contains(&variant) {
+                expanded.push(variant);
+            }
+        }
+    }
+    expanded
+}
+
+/// The catalog for the first preferred language. English, C or POSIX first
+/// means untranslated.
 fn select<S: AsRef<str>>(languages: &[S]) -> Option<&'static Catalog> {
     for language in languages.iter().map(AsRef::as_ref) {
         if matches!(language, "C" | "POSIX") || language == "en" || language.starts_with("en_") {
@@ -28,7 +57,7 @@ fn select<S: AsRef<str>>(languages: &[S]) -> Option<&'static Catalog> {
 
 fn active() -> Option<&'static Catalog> {
     static ACTIVE: OnceLock<Option<&'static Catalog>> = OnceLock::new();
-    *ACTIVE.get_or_init(|| select(&glib::language_names_with_category("LC_MESSAGES")))
+    *ACTIVE.get_or_init(|| select(&preferred(|name| std::env::var(name).ok())))
 }
 
 fn lookup(catalog: Option<&'static Catalog>, message: &'static str) -> &'static str {
@@ -52,17 +81,17 @@ fn fill(template: &str, values: &[(&str, &dyn Display)]) -> String {
 }
 
 /// Marks a message in a constant for extraction; translate it with `tr` where shown.
-pub(crate) const fn n_(message: &'static str) -> &'static str {
+pub const fn n_(message: &'static str) -> &'static str {
     message
 }
 
 /// The message in the user's language.
-pub(crate) fn tr(message: &'static str) -> &'static str {
+pub fn tr(message: &'static str) -> &'static str {
     lookup(active(), message)
 }
 
 /// The message in the user's language with each `{name}` replaced by its value.
-pub(crate) fn trf(template: &'static str, values: &[(&str, &dyn Display)]) -> String {
+pub fn trf(template: &'static str, values: &[(&str, &dyn Display)]) -> String {
     fill(tr(template), values)
 }
 
@@ -72,6 +101,41 @@ mod tests {
 
     fn german() -> Option<&'static Catalog> {
         select(&["de_DE.UTF-8", "de_DE", "de", "C"])
+    }
+
+    fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |name| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_owned())
+        }
+    }
+
+    #[test]
+    fn the_environment_orders_languages_like_gettext() {
+        assert_eq!(
+            preferred(env(&[("LANG", "de_DE.UTF-8")])),
+            ["de_DE.UTF-8", "de_DE", "de"]
+        );
+        assert_eq!(
+            preferred(env(&[
+                ("LANGUAGE", "fr:de"),
+                ("LC_MESSAGES", "en_US.UTF-8"),
+                ("LANG", "de_DE.UTF-8")
+            ])),
+            ["fr", "de", "en_US.UTF-8", "en_US", "en"]
+        );
+        assert_eq!(
+            preferred(env(&[("LC_ALL", "C"), ("LANGUAGE", "de")])),
+            ["C"],
+            "a C locale ignores LANGUAGE"
+        );
+        assert_eq!(preferred(env(&[("LANG", "")])), ["C"]);
+        assert_eq!(
+            preferred(env(&[("LANG", "de_AT@euro")])),
+            ["de_AT@euro", "de_AT", "de"]
+        );
     }
 
     #[test]

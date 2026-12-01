@@ -194,7 +194,10 @@ pub fn remove_mix(parent: &gtk::Window, id: &MixId, snapshot: Arc<AppSnapshot>, 
         tr("Delete mix?"),
         &trf(
             "“{mix}” and its levels for every source are deleted, and the “{device}” audio device disappears. Anything recording or listening to it — OBS, Discord — loses that input until it is pointed somewhere else.",
-            &[("mix", &mix.name), ("device", &mix.description)],
+            &[
+                ("mix", &super::mixes::name(mix)),
+                ("device", &mix.description),
+            ],
         ),
         tr("Delete"),
         AppCommand::RemoveMix { mix: id.clone() },
@@ -234,7 +237,7 @@ fn mix_dialog(parent: &gtk::Window, mix: Option<Mix>, icons: Rc<Icons>, submit: 
         &body,
         tr("Name"),
         tr("Mix name"),
-        mix.as_ref().map(|m| m.name.as_str()).unwrap_or(""),
+        mix.as_ref().map(super::mixes::name).unwrap_or(""),
     );
     body.append(&hint(tr("The name is OpenWave's own label. The audio device other applications record from keeps the name it was created with, so renaming never breaks an OBS or Discord setup.")));
     let icon = icon_picker(

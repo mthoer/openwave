@@ -3,6 +3,7 @@ use crate::{
     service::{self, HostCommands, HostContext},
 };
 use openwave_core::{
+    i18n::{n_, tr, trf},
     model::{ErrorCode, Mix, Mixes, OperationError, Result, default_mixes, normalize_mixes},
     profiles::PROFILES,
 };
@@ -16,7 +17,9 @@ use std::{
     time::Duration,
 };
 
-pub const SANDBOX_GUIDANCE: &str = "Native USB permissions and the capture service must be configured on the host using a native OpenWave install. The Flatpak panel cannot install or remove them.";
+pub const SANDBOX_GUIDANCE: &str = n_(
+    "Native USB permissions and the capture service must be configured on the host using a native OpenWave install. The Flatpak panel cannot install or remove them.",
+);
 pub const WIREPLUMBER_NAME: &str = "51-openwave-wave-xlr.conf";
 pub const MIXES_NAME: &str = "52-openwave-mixes.conf";
 const RULE_NAME: &str = "99-openwave.rules";
@@ -180,7 +183,7 @@ pub fn inspect_with(paths: &RuntimePaths, host: &HostContext) -> Result<SetupSta
         return Ok(SetupState {
             required: false,
             usb_update: false,
-            message: SANDBOX_GUIDANCE.into(),
+            message: tr(SANDBOX_GUIDANCE).into(),
         });
     }
     let source = fs::read_to_string(paths.data_file(&format!("wireplumber/{WIREPLUMBER_NAME}"))?)?;
@@ -191,7 +194,7 @@ pub fn inspect_with(paths: &RuntimePaths, host: &HostContext) -> Result<SetupSta
             != Some(&render_mixes_conf(&mixes)?)
         || !service.running
         || service.failed
-        || service.message.contains("needs refresh");
+        || service.stale;
     let needed = !usb || rest;
     // An upgrade that adds devices leaves the rule an older OpenWave wrote
     // behind; refreshing it is not first-run setup.
@@ -203,9 +206,9 @@ pub fn inspect_with(paths: &RuntimePaths, host: &HostContext) -> Result<SetupSta
         required: needed,
         usb_update,
         message: if needed {
-            format!("Setup required. {}", service.message)
+            trf("Setup required. {status}", &[("status", &service.message)])
         } else {
-            "Already configured".into()
+            tr("Already configured").into()
         },
     })
 }
@@ -235,7 +238,7 @@ pub fn run_with(paths: &RuntimePaths, mixes: &Mixes, host: &HostContext) -> Resu
             &[service::text_path(&paths.maintenance)?, "install-udev"],
             Duration::from_secs(120),
         )?;
-        messages.push("USB permissions configured; reconnect the device");
+        messages.push(tr("USB permissions configured; reconnect the device")); // LCOV_EXCL_LINE: follows the pkexec-elevated rule install, which needs a trusted root-owned helper
         needs_replug = true;
     }
     let wp_path = wireplumber_path(host);
@@ -247,19 +250,23 @@ pub fn run_with(paths: &RuntimePaths, mixes: &Mixes, host: &HostContext) -> Resu
             ));
         }
         service::atomic_write(&wp_path, &wp_text)?;
-        messages.push("WirePlumber rule installed; takes effect at the next WirePlumber start");
+        messages.push(tr(
+            "WirePlumber rule installed; takes effect at the next WirePlumber start",
+        ));
     }
     if service::read_optional(&mixes_path(host))?.as_deref() != Some(&mix_text) {
         service::atomic_write(&mixes_path(host), &mix_text)?;
-        messages.push("Mix sinks installed; takes effect at the next PipeWire start");
+        messages.push(tr(
+            "Mix sinks installed; takes effect at the next PipeWire start",
+        ));
     }
     if !admin_service {
         service::install_with(paths, host)?;
     }
     messages.push(if admin_service {
-        "Existing administrator capture service retained"
+        tr("Existing administrator capture service retained")
     } else {
-        "Capture service configured"
+        tr("Capture service configured")
     });
     Ok(SetupOutcome {
         needs_replug,

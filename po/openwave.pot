@@ -784,6 +784,30 @@ msgstr ""
 msgid "{output} (unavailable)"
 msgstr ""
 
+#: crates/openwave-desktop/src/ui/mixes.rs
+msgid "Personal Mix"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/mixes.rs
+msgid "What you hear"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/mixes.rs
+msgid "Chat Mix"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/mixes.rs
+msgid "Send to voice apps"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/mixes.rs
+msgid "Record Mix"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/mixes.rs
+msgid "Send to OBS or a recorder"
+msgstr ""
+
 #: crates/openwave-desktop/src/ui/sidebar.rs
 msgid "Device"
 msgstr ""
@@ -1014,4 +1038,88 @@ msgstr ""
 
 #: crates/openwave-desktop/src/ui/uninstall.rs
 msgid "Your settings and saved scenes were preserved."
+msgstr ""
+
+#: crates/openwave-runtime/src/controller/native.rs
+msgid "Capture service status unavailable: {error}"
+msgstr ""
+
+#: crates/openwave-runtime/src/controller/native.rs
+msgid "Sandbox: native host setup and capture service management are unavailable here."
+msgstr ""
+
+#: crates/openwave-runtime/src/controller/native.rs
+msgid "Complete setup and Continue before controlling audio or devices"
+msgstr ""
+
+#: crates/openwave-runtime/src/service.rs
+msgid "Capture service is not installed"
+msgstr ""
+
+#: crates/openwave-runtime/src/service.rs
+msgid "Capture service needs refresh"
+msgstr ""
+
+#: crates/openwave-runtime/src/service.rs
+msgid "Capture service failed"
+msgstr ""
+
+#: crates/openwave-runtime/src/service.rs
+msgid "Capture service running"
+msgstr ""
+
+#: crates/openwave-runtime/src/service.rs
+msgid "Capture service stopped"
+msgstr ""
+
+#: crates/openwave-runtime/src/service.rs
+msgid "Administrator must configure wavexlr-audio; OpenWave does not install privileged runit services"
+msgstr ""
+
+#: crates/openwave-runtime/src/setup.rs
+msgid "Native USB permissions and the capture service must be configured on the host using a native OpenWave install. The Flatpak panel cannot install or remove them."
+msgstr ""
+
+#: crates/openwave-runtime/src/setup.rs
+msgid "Setup required. {status}"
+msgstr ""
+
+#: crates/openwave-runtime/src/setup.rs
+msgid "Already configured"
+msgstr ""
+
+#: crates/openwave-runtime/src/setup.rs
+msgid "USB permissions configured; reconnect the device"
+msgstr ""
+
+#: crates/openwave-runtime/src/setup.rs
+msgid "WirePlumber rule installed; takes effect at the next WirePlumber start"
+msgstr ""
+
+#: crates/openwave-runtime/src/setup.rs
+msgid "Mix sinks installed; takes effect at the next PipeWire start"
+msgstr ""
+
+#: crates/openwave-runtime/src/setup.rs
+msgid "Existing administrator capture service retained"
+msgstr ""
+
+#: crates/openwave-runtime/src/setup.rs
+msgid "Capture service configured"
+msgstr ""
+
+#: crates/openwave-runtime/src/uninstall.rs
+msgid "Installation: {method}\nLocation: {location}\n"
+msgstr ""
+
+#: crates/openwave-runtime/src/uninstall.rs
+msgid "Settings and saved scenes are kept unless separately selected for deletion.\nShared dependencies, including PipeWire and GTK, are never removed.\n"
+msgstr ""
+
+#: crates/openwave-runtime/src/uninstall.rs
+msgid "Note: {warning}"
+msgstr ""
+
+#: crates/openwave-runtime/src/uninstall.rs
+msgid "Cannot continue: {blocker}"
 msgstr ""

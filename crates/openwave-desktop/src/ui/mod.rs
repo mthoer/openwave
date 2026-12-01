@@ -1,6 +1,7 @@
 pub(crate) mod components;
 pub mod dialogs;
 pub mod matrix;
+pub(crate) mod mixes;
 pub mod sidebar;
 pub mod uninstall;
 
