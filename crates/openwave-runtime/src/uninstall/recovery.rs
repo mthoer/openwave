@@ -655,8 +655,11 @@ fn own_root_helper() -> Result<PathBuf> {
     Ok(executable)
 }
 pub(super) fn login_uid() -> Result<u32> {
+    login_uid_from(|name| std::env::var(name).ok(), Path::new("/etc/passwd"))
+}
+fn login_uid_from(var: impl Fn(&str) -> Option<String>, passwd: &Path) -> Result<u32> {
     for name in ["PKEXEC_UID", "SUDO_UID"] {
-        if let Ok(value) = std::env::var(name) {
+        if let Some(value) = var(name) {
             let uid = value
                 .parse::<u32>()
                 .map_err(|_| invalid("Invalid original login UID"))?;
@@ -665,8 +668,8 @@ pub(super) fn login_uid() -> Result<u32> {
             }
         }
     }
-    if let Ok(user) = std::env::var("DOAS_USER") {
-        for line in fs::read_to_string("/etc/passwd")?.lines() {
+    if let Some(user) = var("DOAS_USER") {
+        for line in fs::read_to_string(passwd)?.lines() {
             let fields: Vec<_> = line.split(':').collect();
             if fields.len() >= 7 && fields[0] == user {
                 if let Ok(uid) = fields[2].parse::<u32>() {
@@ -906,4 +909,92 @@ pub(super) fn resume_root(path: &Path) -> Result<()> {
         Err(e) => return Err(e.into()),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod privilege_tests {
+    use super::*;
+
+    #[test]
+    fn the_original_login_comes_from_pkexec_sudo_or_doas() {
+        let root = tempfile::tempdir().unwrap();
+        let passwd = root.path().join("passwd");
+        fs::write(
+            &passwd,
+            "root:x:0:0:root:/root:/bin/sh\nbroken\nalice:x:1000:1000::/home/alice:/bin/sh\n",
+        )
+        .unwrap();
+        let uid = |pairs: &[(&str, &str)]| {
+            let pairs: Vec<(String, String)> = pairs
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect();
+            login_uid_from(
+                |name| {
+                    pairs
+                        .iter()
+                        .find(|(k, _)| k == name)
+                        .map(|(_, v)| v.clone())
+                },
+                &passwd,
+            )
+        };
+        assert_eq!(uid(&[("PKEXEC_UID", "1000")]).unwrap(), 1000);
+        assert_eq!(
+            uid(&[("PKEXEC_UID", "0"), ("SUDO_UID", "1001")]).unwrap(),
+            1001
+        );
+        assert_eq!(
+            uid(&[("SUDO_UID", "alice")]).unwrap_err().message,
+            "Invalid original login UID"
+        );
+        assert_eq!(uid(&[("DOAS_USER", "alice")]).unwrap(), 1000);
+        for user in ["root", "nobody"] {
+            assert_eq!(
+                uid(&[("DOAS_USER", user)]).unwrap_err().message,
+                "Original doas login account is unavailable"
+            );
+        }
+        assert!(
+            uid(&[])
+                .unwrap_err()
+                .message
+                .starts_with("Original non-root login UID is required")
+        );
+    }
+
+    #[test]
+    fn transaction_paths_must_name_an_authority_in_the_prefix_libexec() {
+        let unrecognized = |path: &str, prefix: Option<&str>| {
+            check_transaction_path(Path::new(path), prefix.map(Path::new))
+                .unwrap_err()
+                .message
+        };
+        assert!(check_transaction_path(Path::new("relative/authority.json"), None).is_err());
+        for path in [
+            "/opt/ow/libexec/openwave-remove-1/plan.json",
+            "/opt/ow/libexec/other-1/authority.json",
+            "/opt/ow/lib/openwave-remove-1/authority.json",
+        ] {
+            assert_eq!(
+                unrecognized(path, None),
+                "Unrecognized privileged transaction path"
+            );
+        }
+        assert_eq!(
+            unrecognized(
+                "/opt/ow/libexec/openwave-remove-1/authority.json",
+                Some("/opt/other")
+            ),
+            "Unrecognized privileged transaction path"
+        );
+        // A well-formed path still needs a root-trusted helper copy beside it.
+        assert!(
+            check_transaction_path(
+                Path::new("/nonexistent/libexec/openwave-remove-1/authority.json"),
+                Some(Path::new("/nonexistent")),
+            )
+            .is_err()
+        );
+    }
 }
