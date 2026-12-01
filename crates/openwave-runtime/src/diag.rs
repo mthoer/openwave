@@ -8,8 +8,8 @@ use crate::{
 use clap::Parser;
 use openwave_core::{
     model::{OperationError, Result, UnitId},
-    profiles::PROFILES,
-    protocol::{AlsaCardIdentity, card_for_unit},
+    profiles::{PROFILES, ProfileId},
+    protocol::{AlsaCardIdentity, ConfigBuffer, DeviceInfo, card_for_unit},
 };
 use std::{
     fmt::Write as _,
@@ -423,9 +423,9 @@ pub fn collect_configs(root: &Path, full: bool) -> Result<String> {
     }
     Ok(out)
 }
-fn alsa_card(unit: UnitId) -> Result<String> {
+fn alsa_card(root: &Path, unit: UnitId) -> Result<String> {
     let mut cards = Vec::new();
-    for entry in fs::read_dir("/proc/asound")? {
+    for entry in fs::read_dir(root)? {
         let entry = entry?;
         let name = entry.file_name();
         let Some(card) = name
@@ -448,16 +448,47 @@ fn alsa_card(unit: UnitId) -> Result<String> {
         .map(|c| c.to_string())
         .unwrap_or_else(|| "unavailable (no unique exact USB identity)".into()))
 }
+/// What a diagnostic report reads from one unit.
+trait DiagDevice {
+    fn read_info(&mut self) -> Result<DeviceInfo>;
+    fn read_config(&mut self) -> Result<ConfigBuffer>;
+}
+// LCOV_EXCL_START: reading a unit needs a physical device on the bus
+impl DiagDevice for VendorDevice {
+    fn read_info(&mut self) -> Result<DeviceInfo> {
+        VendorDevice::read_info(self)
+    }
+    fn read_config(&mut self) -> Result<ConfigBuffer> {
+        VendorDevice::read_config(self)
+    }
+}
+fn system_card(unit: UnitId) -> Result<String> {
+    alsa_card(Path::new("/proc/asound"), unit)
+}
+fn open_unit(unit: UnitId) -> Result<Box<dyn DiagDevice>> {
+    Ok(Box::new(VendorDevice::open(unit)?))
+}
+// LCOV_EXCL_STOP
+
 pub fn collect_device(full: bool) -> Result<String> {
     let paths = RuntimePaths::discover()?;
     let _installation = Lease::installation_shared(&paths.identity)?;
     let _vendor = Lease::vendor_control(None)?;
     let units = VendorDevice::scan()?;
+    Ok(describe_units(&units, full, system_card, open_unit))
+}
+
+fn describe_units(
+    units: &[(ProfileId, u8, u8)],
+    full: bool,
+    card: impl Fn(UnitId) -> Result<String>,
+    open: impl Fn(UnitId) -> Result<Box<dyn DiagDevice>>,
+) -> String {
     if units.is_empty() {
-        return Ok("no supported device on the bus".into());
+        return "no supported device on the bus".into();
     }
     let mut out = String::new();
-    for (profile, bus, address) in units {
+    for &(profile, bus, address) in units {
         let unit = UnitId {
             profile,
             bus,
@@ -471,9 +502,9 @@ pub fn collect_device(full: bool) -> Result<String> {
             p.display_name,
             p.vid,
             p.pid,
-            note(alsa_card(unit), full)
+            note(card(unit), full)
         );
-        match VendorDevice::open(unit) {
+        match open(unit) {
             Err(e) => {
                 let _ = writeln!(out, "could not open: {}", note(Err(e), full));
             }
@@ -515,7 +546,7 @@ pub fn collect_device(full: bool) -> Result<String> {
         }
         out.push('\n');
     }
-    Ok(out)
+    out
 }
 pub fn hexdump(bytes: &[u8]) -> String {
     let mut out = String::new();
@@ -585,5 +616,172 @@ pub fn cli() -> i32 {
             eprintln!("openwave-diag: {}", redact_paths(&e.to_string()));
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fake {
+        info: Result<DeviceInfo>,
+        config: Result<ConfigBuffer>,
+    }
+    impl DiagDevice for Fake {
+        fn read_info(&mut self) -> Result<DeviceInfo> {
+            self.info.clone()
+        }
+        fn read_config(&mut self) -> Result<ConfigBuffer> {
+            self.config.clone()
+        }
+    }
+    fn xlr() -> [(ProfileId, u8, u8); 1] {
+        [(ProfileId::WaveXlr, 5, 2)]
+    }
+    fn info() -> DeviceInfo {
+        DeviceInfo {
+            api: "1.2".into(),
+            firmware: "3.4".into(),
+            serial: "SERIAL123".into(),
+        }
+    }
+    fn config() -> ConfigBuffer {
+        let length = ProfileId::WaveXlr.profile().legacy.unwrap().config_len;
+        ConfigBuffer::decode(ProfileId::WaveXlr, &vec![0; length]).unwrap()
+    }
+    fn write(path: &Path, text: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn device_reports_disclose_serial_and_config_only_in_full() {
+        assert_eq!(
+            describe_units(&[], true, |_| unreachable!(), |_| unreachable!()),
+            "no supported device on the bus"
+        );
+        let healthy = |full| {
+            describe_units(
+                &xlr(),
+                full,
+                |_| Ok("4".into()),
+                |_| {
+                    Ok(Box::new(Fake {
+                        info: Ok(info()),
+                        config: Ok(config()),
+                    }) as Box<dyn DiagDevice>)
+                },
+            )
+        };
+        let full = healthy(true);
+        assert!(full.contains("at 005/002\nalsa card: 4"), "{full}");
+        assert!(full.contains("serial: SERIAL123") && full.contains("config wValue"));
+        let reduced = healthy(false);
+        assert!(reduced.contains("serial: [withheld]") && reduced.contains("contents withheld"));
+        assert!(!reduced.contains("SERIAL123"));
+
+        let failing = describe_units(
+            &xlr(),
+            true,
+            |_| Err(OperationError::unavailable("no card")),
+            |_| {
+                Ok(Box::new(Fake {
+                    info: Err(OperationError::unavailable("short info")),
+                    config: Err(OperationError::unavailable("short config")),
+                }) as Box<dyn DiagDevice>)
+            },
+        );
+        assert!(failing.contains("alsa card: unavailable (no card)"));
+        assert!(failing.contains("devinfo: unavailable (short info)"));
+        assert!(failing.contains("config: unavailable (short config)"));
+        let closed = describe_units(
+            &xlr(),
+            false,
+            |_| Ok("4".into()),
+            |_| Err(OperationError::unavailable("busy")),
+        );
+        assert!(closed.contains("could not open: unavailable (details withheld)"));
+    }
+
+    #[test]
+    fn alsa_cards_and_usb_devices_are_read_from_their_kernel_trees() {
+        let root = tempfile::tempdir().unwrap();
+        let asound = root.path().join("asound");
+        write(&asound.join("card4/usbid"), "0fd9:007d\n");
+        write(&asound.join("card4/usbbus"), "005/002\n");
+        write(&asound.join("card1/id"), "HDMI\n");
+        write(&asound.join("cards"), "listing\n");
+        let unit = |address| UnitId {
+            profile: ProfileId::WaveXlr,
+            bus: 5,
+            address,
+            incarnation: 0,
+        };
+        assert_eq!(alsa_card(&asound, unit(2)).unwrap(), "4");
+        assert!(
+            alsa_card(&asound, unit(3))
+                .unwrap()
+                .starts_with("unavailable")
+        );
+        assert!(alsa_card(&root.path().join("missing"), unit(2)).is_err());
+
+        let usb = root.path().join("usb");
+        write(&usb.join("5-2/idVendor"), "0fd9\n");
+        write(&usb.join("5-2/idProduct"), "007d\n");
+        fs::create_dir_all(usb.join("usb5")).unwrap();
+        let report = collect_usb(&usb).unwrap();
+        assert!(report.contains("(0fd9:007d): present"), "{report}");
+        assert!(report.contains("(0fd9:0070): absent"));
+        fs::create_dir_all(usb.join("5-3/idVendor")).unwrap();
+        write(&usb.join("5-3/idProduct"), "0070\n");
+        assert!(
+            collect_usb(&usb).is_err(),
+            "an unreadable attribute is an error"
+        );
+    }
+
+    #[test]
+    fn udev_rules_are_checked_for_coverage_and_size() {
+        let root = tempfile::tempdir().unwrap();
+        let empty = collect_udev(root.path()).unwrap();
+        assert!(empty.starts_with("udev rules complete: false"));
+        assert!(empty.contains("99-openwave.rules: absent"));
+        fs::write(root.path().join("99-openwave.rules"), setup::udev_rules()).unwrap();
+        let complete = collect_udev(root.path()).unwrap();
+        assert!(complete.starts_with("udev rules complete: true"));
+        assert!(complete.contains("99-openwave.rules: present"));
+        fs::write(
+            root.path().join("99-wavexlr.rules"),
+            "#".repeat(4 * 1024 * 1024 + 1),
+        )
+        .unwrap();
+        assert!(
+            collect_udev(root.path()).is_err(),
+            "oversized rules are refused"
+        );
+    }
+
+    #[test]
+    fn every_section_collects_from_the_running_system() {
+        for full in [false, true] {
+            let versions = NativeCollectors.collect(Section::Versions, full).unwrap();
+            assert!(versions.starts_with(&format!("OpenWave: {}", crate::VERSION)));
+            for section in [
+                Section::Usb,
+                Section::Device,
+                Section::Udev,
+                Section::Service,
+                Section::Journal,
+                Section::Pipewire,
+                Section::Configs,
+            ] {
+                // Hosts differ; a section either reports or explains why it cannot.
+                let _ = NativeCollectors.collect(section, full);
+            }
+        }
+        assert_eq!(
+            NativeCollectors.collect(Section::Journal, false).unwrap(),
+            "(journal withheld; --full includes it)"
+        );
     }
 }
