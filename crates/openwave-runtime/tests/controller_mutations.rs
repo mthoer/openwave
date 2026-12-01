@@ -1954,3 +1954,369 @@ fn later_nonvendor_edge_uses_group_handover_without_origin_echo() {
     );
     assert!(commands.iter().any(|command| matches!(command, BackendCommand::Routing { desired, .. } if !desired.sources["a"].muted && desired.sources["b"].muted)));
 }
+
+/// The reason a command was refused, without the controller's "command: " target.
+fn rejected(f: &mut Rig, command: AppCommand) -> OperationError {
+    let id = f.submit(command);
+    match f.result(id) {
+        CommandOutcome::Rejected(mut error) => {
+            if let Some(reason) = error.message.strip_prefix("command: ") {
+                error.message = reason.to_owned();
+            }
+            error
+        }
+        other => panic!("expected a rejection, got {other:?}"),
+    }
+}
+/// Waits for the backend to receive a command matching `wanted`.
+fn dispatched(f: &Rig, wanted: impl Fn(&BackendCommand) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match f.commands.recv_timeout(left) {
+            Ok(command) if wanted(&command) => return,
+            Ok(_) => {}
+            Err(_) => panic!("backend command deadline"),
+        }
+    }
+}
+fn mix(id: &str, name: &str) -> Mix {
+    serde_json::from_value(json!({
+        "id": id, "name": name, "description": format!("OpenWave {name}"),
+        "subtitle": "", "icon_name": "audio-speakers-symbolic", "sink": format!("openwave_{id}_mix")
+    }))
+    .unwrap()
+}
+
+#[test]
+fn mix_commands_validate_edit_reorder_and_keep_one_mix() {
+    let mut f = Rig::new(json!({}), json!({}), None);
+    assert_eq!(
+        rejected(
+            &mut f,
+            AppCommand::AddMix {
+                mix: mix("personal", "Again")
+            }
+        )
+        .message,
+        "Mix identity already exists"
+    );
+    assert_eq!(
+        rejected(
+            &mut f,
+            AppCommand::AddMix {
+                mix: mix("stream", " ")
+            }
+        )
+        .message,
+        "Mix needs a name"
+    );
+    f.apply(AppCommand::AddMix {
+        mix: mix("stream", "Stream Mix"),
+    });
+    assert!(
+        f.handle
+            .snapshot()
+            .desired
+            .mixes
+            .contains_key(&mid("stream"))
+    );
+
+    assert_eq!(
+        rejected(
+            &mut f,
+            AppCommand::EditMix {
+                mix: mid("gone"),
+                changes: MixEdit::default()
+            }
+        )
+        .message,
+        "Unknown mix"
+    );
+    assert_eq!(
+        rejected(
+            &mut f,
+            AppCommand::EditMix {
+                mix: mid("stream"),
+                changes: MixEdit {
+                    name: Some(String::new()),
+                    ..MixEdit::default()
+                },
+            }
+        )
+        .message,
+        "Mix needs a name"
+    );
+    f.apply(AppCommand::EditMix {
+        mix: mid("stream"),
+        changes: MixEdit {
+            name: Some("Broadcast".into()),
+            description: Some("OpenWave Broadcast".into()),
+            subtitle: Some("For the stream".into()),
+            icon_name: Some("camera-video-symbolic".into()),
+        },
+    });
+    let edited = f.handle.snapshot().desired.mixes[&mid("stream")].clone();
+    assert_eq!(
+        (
+            edited.name.as_str(),
+            edited.description.as_str(),
+            edited.subtitle.as_str()
+        ),
+        ("Broadcast", "OpenWave Broadcast", "For the stream")
+    );
+    assert_eq!(edited.icon_name, "camera-video-symbolic");
+
+    f.apply(AppCommand::OrderMixes {
+        order: vec![mid("stream"), mid("chat")],
+    });
+    let order: Vec<_> = f.handle.snapshot().desired.mixes.keys().cloned().collect();
+    assert_eq!(&order[..2], &[mid("stream"), mid("chat")]);
+
+    for id in ["stream", "chat", "record"] {
+        f.apply(AppCommand::RemoveMix { mix: mid(id) });
+    }
+    assert_eq!(
+        rejected(
+            &mut f,
+            AppCommand::RemoveMix {
+                mix: mid("personal")
+            }
+        )
+        .message,
+        "At least one mix must remain"
+    );
+}
+
+#[test]
+fn matrix_and_source_commands_check_their_targets() {
+    let device = json!({"mic": {"id": "mic", "kind": "device", "name": "Mic",
+        "icon_name": "audio-input-microphone-symbolic", "match_app_names": [],
+        "node_name": "alsa_input.mic", "level": 1.0, "muted": false, "protected": false, "group": ""},
+        "app": {"id": "app", "kind": "app", "name": "App", "icon_name": "audio-x-generic-symbolic",
+        "match_app_names": ["app-bin"], "node_name": "", "level": 1.0, "muted": false,
+        "protected": false, "group": ""}});
+    let mut f = Rig::new(device, json!({}), None);
+    let mut again = Source::new("Mic".into(), SourceKind::App);
+    again.id = sid("mic");
+    assert_eq!(
+        rejected(&mut f, AppCommand::AddSource { source: again }).message,
+        "Source identity already exists"
+    );
+    assert_eq!(
+        rejected(
+            &mut f,
+            AppCommand::AddSource {
+                source: Source::new("  ".into(), SourceKind::App)
+            }
+        )
+        .message,
+        "Source needs a name"
+    );
+    assert_eq!(
+        rejected(
+            &mut f,
+            AppCommand::JoinGroup {
+                source: sid("app"),
+                target: sid("app")
+            }
+        )
+        .message,
+        "Cannot group a source with itself"
+    );
+
+    f.apply(AppCommand::SetOutput {
+        mix: mid("record"),
+        choice: "none".into(),
+    });
+    assert_eq!(
+        f.handle.snapshot().desired.matrix.output(&mid("record")),
+        "none"
+    );
+    assert!(matches!(
+        f.result(f.submit(AppCommand::SetOutput {
+            mix: mid("record"),
+            choice: "openwave_record_mix".into(),
+        })),
+        CommandOutcome::Rejected(_)
+    ));
+    f.apply(AppCommand::SetMaster {
+        mix: mid("chat"),
+        level: 0.5,
+        muted: true,
+    });
+    let master = f.handle.snapshot().desired.matrix.volumes[&mid("chat")].clone();
+    assert_eq!((master.volume, master.muted), (0.5, true));
+
+    // Effects belong to capture sources; a drag is deferred, a click immediate.
+    assert_eq!(
+        rejected(
+            &mut f,
+            AppCommand::ToggleFx {
+                source: sid("app"),
+                effect: "gate".into()
+            }
+        )
+        .message,
+        "Effects require a capture source"
+    );
+    let quiet = openwave_core::effects::FxSettings {
+        gate: true,
+        ..Default::default()
+    };
+    f.apply(AppCommand::SetFx {
+        source: sid("mic"),
+        settings: quiet.clone(),
+        timing: EditTiming::Debounced,
+    });
+    f.wait(|s| {
+        s.desired.sources[&sid("mic")]
+            .fx
+            .as_ref()
+            .is_some_and(|fx| fx.gate)
+    });
+    f.apply(AppCommand::ToggleFx {
+        source: sid("mic"),
+        effect: "gate".into(),
+    });
+    assert!(
+        !f.handle.snapshot().desired.sources[&sid("mic")]
+            .fx
+            .as_ref()
+            .unwrap()
+            .gate
+    );
+    f.apply(AppCommand::SetFx {
+        source: sid("mic"),
+        settings: quiet,
+        timing: EditTiming::Immediate,
+    });
+    assert!(
+        f.handle.snapshot().desired.sources[&sid("mic")]
+            .fx
+            .as_ref()
+            .unwrap()
+            .gate
+    );
+}
+
+#[test]
+fn preferences_autostart_and_reconnect_reach_their_owners() {
+    let mut f = Rig::new(json!({}), json!({}), None);
+    f.apply(AppCommand::SetPreferences {
+        changes: PreferencesEdit {
+            width: Some(100),
+            height: Some(2000),
+            maximized: Some(true),
+            tray_icon_color: Some("black".into()),
+            ..PreferencesEdit::default()
+        },
+    });
+    let preferences = f.handle.snapshot().preferences.clone();
+    assert_eq!(
+        (preferences.width, preferences.height),
+        (820, 2000),
+        "width has a floor"
+    );
+    assert!(preferences.maximized);
+    assert_eq!(preferences.tray_icon_color, "black");
+    assert!(matches!(
+        f.result(f.submit(AppCommand::SelectUnit {
+            unit: Some(unit(9, "gone", false).id)
+        })),
+        CommandOutcome::Rejected(_)
+    ));
+
+    let id = f.submit(AppCommand::SetAutostart {
+        enabled: true,
+        hidden: true,
+    });
+    dispatched(&f, |command| {
+        matches!(
+            command,
+            BackendCommand::Autostart {
+                enabled: true,
+                hidden: true,
+                ..
+            }
+        )
+    });
+    f.incoming
+        .send(BackendEvent::Autostart {
+            job: Some(id.0),
+            actual: Ok((true, true)),
+            error: None,
+        })
+        .unwrap();
+    assert!(matches!(f.result(id), CommandOutcome::Applied { .. }));
+    assert!(f.handle.snapshot().autostart && f.handle.snapshot().hidden_autostart);
+
+    f.apply(AppCommand::Reconnect);
+    dispatched(&f, |command| matches!(command, BackendCommand::Rescan));
+}
+
+#[test]
+fn uninstall_requests_must_target_this_installation() {
+    use openwave_runtime::installation::{InstallMethod, Installation};
+    let mut f = Rig::new(json!({}), json!({}), None);
+    let identity = f.root.path().to_owned();
+    assert_eq!(
+        rejected(
+            &mut f,
+            AppCommand::PrepareUninstall {
+                canonical_identity: "/elsewhere".into()
+            }
+        )
+        .code,
+        ErrorCode::Identity
+    );
+    let plan = |identity: PathBuf, blockers: Vec<String>| {
+        std::sync::Arc::new(UninstallPlan {
+            installation: Installation {
+                method: InstallMethod::Manual,
+                snapshot: None,
+                canonical_identity: identity,
+                guidance: String::new(),
+                error: None,
+            },
+            actions: vec![],
+            warnings: vec![],
+            blockers,
+        })
+    };
+    assert_eq!(
+        rejected(
+            &mut f,
+            AppCommand::ConfirmUninstall {
+                plan: plan("/elsewhere".into(), vec![]),
+                delete_settings: false,
+            }
+        )
+        .code,
+        ErrorCode::Identity
+    );
+    assert_eq!(
+        rejected(
+            &mut f,
+            AppCommand::ConfirmUninstall {
+                plan: plan(identity.clone(), vec!["held".into()]),
+                delete_settings: false,
+            }
+        )
+        .message,
+        "held"
+    );
+    // The fixture backend refuses removal: preparation fails before shutdown.
+    assert_eq!(
+        rejected(
+            &mut f,
+            AppCommand::ConfirmUninstall {
+                plan: plan(identity, vec![]),
+                delete_settings: true
+            }
+        )
+        .message,
+        "fixture forbids removal"
+    );
+    assert_eq!(f.handle.snapshot().lifecycle, Lifecycle::Running);
+}
