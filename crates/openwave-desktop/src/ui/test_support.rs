@@ -56,6 +56,7 @@ impl Drop for PrivateRoot {
 #[derive(Default)]
 struct FixtureState {
     units: Vec<UnitSnapshot>,
+    resets: Vec<UnitId>,
     failures: Vec<String>,
     shutdown: bool,
     shutdown_attempts: usize,
@@ -96,16 +97,12 @@ impl Backend for FixtureBackend {
             BackendCommand::Routing {
                 desired, bindings, ..
             } => {
-                let fixture_sources = desired.sources.is_empty()
-                    || (desired.sources.len() == 1
-                        && desired.sources.values().all(|source| {
-                            source.kind == SourceKind::App
-                                && source.name == "Player"
-                                && source
-                                    .match_app_names
-                                    .iter()
-                                    .all(|name| matches!(name.as_str(), "Player" | "player-bin"))
-                        }));
+                // Application sources only: a device source would need capture
+                // bindings this fixture cannot provide.
+                let fixture_sources = desired
+                    .sources
+                    .values()
+                    .all(|source| source.kind == SourceKind::App);
                 if !fixture_sources || !bindings.is_empty() || desired.mixes != default_mixes() {
                     return Err(self.forbidden("non-fixture routing"));
                 }
@@ -168,7 +165,10 @@ impl Backend for FixtureBackend {
             BackendCommand::Autostart { .. } => Err(self.forbidden("autostart")),
             BackendCommand::Setup { .. } => Err(self.forbidden("setup")),
             BackendCommand::Rescan => Err(self.forbidden("rescan")),
-            BackendCommand::ResetDevice(_) => Err(self.forbidden("reset device")),
+            BackendCommand::ResetDevice(unit) => {
+                fixture_state(&self.state).resets.push(unit);
+                Ok(())
+            }
             BackendCommand::Activate => Err(self.forbidden("activation")),
         }
     }
@@ -213,8 +213,11 @@ pub(crate) struct Rig {
 }
 impl Rig {
     pub(crate) fn new(matrix: Value, units: Vec<UnitSnapshot>) -> Self {
+        Self::with_sources(json!({}), matrix, units)
+    }
+    pub(crate) fn with_sources(sources: Value, matrix: Value, units: Vec<UnitSnapshot>) -> Self {
         let root = PrivateRoot::new();
-        for (name, value) in [("sources.json", json!({})), ("mixes.json", matrix)] {
+        for (name, value) in [("sources.json", sources), ("mixes.json", matrix)] {
             std::fs::write(root.0.join(name), serde_json::to_vec(&value).unwrap()).unwrap();
         }
         let state = Arc::new(Mutex::new(FixtureState {
@@ -327,6 +330,26 @@ impl Rig {
                         ..
                     }
                     | AppCommand::SetMaster { .. }
+                    // Channel strips and the device panel's reset controls.
+                    | AppCommand::SetCell { .. }
+                    | AppCommand::SetSourceLevel { .. }
+                    | AppCommand::ToggleSourceMute { .. }
+                    | AppCommand::SetSourceMute { .. }
+                    | AppCommand::SwitchGroup { .. }
+                    | AppCommand::JoinGroup { .. }
+                    | AppCommand::LeaveGroup { .. }
+                    | AppCommand::OrderSources { .. }
+                    | AppCommand::ResetDevice { .. }
+                    | AppCommand::SetPreferences {
+                        changes: PreferencesEdit {
+                            usb_reset_on_silence: Some(_),
+                            width: None,
+                            height: None,
+                            maximized: None,
+                            offered_capture_nodes: None,
+                            tray_icon_color: None,
+                        },
+                    }
             ) || matches!(&command, AppCommand::AddSource { source }
             if source.kind == SourceKind::App && source.name == "Player"
                 && source.match_app_names.iter().all(|name| {
@@ -392,6 +415,10 @@ impl Rig {
         self.check_backend();
         fixture_state(&self.state).units.clone()
     }
+    pub(crate) fn resets(&self) -> Vec<UnitId> {
+        self.check_backend();
+        fixture_state(&self.state).resets.clone()
+    }
     pub(crate) fn submitted_targets(&self) -> Vec<UnitId> {
         self.targets.borrow().clone()
     }
@@ -443,6 +470,16 @@ impl Drop for Rig {
                 panic!("{failure}");
             }
         }
+    }
+}
+
+/// Starts GTK for a widget test with animations off: libadwaita then shows
+/// and closes dialogs at once, instead of waiting on a frame clock that a
+/// virtual display may never advance.
+pub(crate) fn init_gtk() {
+    adw::init().expect("private GTK display");
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_enable_animations(false);
     }
 }
 

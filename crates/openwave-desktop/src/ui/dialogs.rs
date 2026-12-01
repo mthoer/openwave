@@ -755,7 +755,7 @@ mod tests {
     #[test]
     #[ignore = "requires the isolated installed GTK test runner"]
     fn manual_pending_binding_creates_named_application() {
-        adw::init().expect("private GTK display");
+        crate::ui::test_support::init_gtk();
         let rig = Rig::new(serde_json::json!({}), vec![]);
         let window = adw::Window::new();
         window.present();
@@ -827,7 +827,7 @@ mod tests {
     #[test]
     #[ignore = "requires the isolated installed GTK test runner"]
     fn named_application_without_bindings_can_be_created() {
-        adw::init().expect("private GTK display");
+        crate::ui::test_support::init_gtk();
         let rig = Rig::new(serde_json::json!({}), vec![]);
         let window = adw::Window::new();
         window.present();
@@ -888,7 +888,7 @@ mod tests {
     #[test]
     #[ignore = "requires the isolated installed GTK test runner"]
     fn named_application_can_remove_its_last_binding() {
-        adw::init().expect("private GTK display");
+        crate::ui::test_support::init_gtk();
         let rig = Rig::new(serde_json::json!({}), vec![]);
         let mut source = Source::new("Player".into(), SourceKind::App);
         source.match_app_names.push("Player".into());

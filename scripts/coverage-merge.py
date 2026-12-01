@@ -10,7 +10,8 @@ directory (the checkout), and prints a per-file line summary.
 Code that only runs against physical hardware or the host session can be
 left out between `LCOV_EXCL_START: <reason>` and `LCOV_EXCL_STOP` comments,
 or with `LCOV_EXCL_LINE: <reason>` on one line. A marker without a reason
-is an error, and every exclusion is listed after the summary.
+is an error, and every exclusion is listed after the summary. Inline
+`#[cfg(test)]` modules are test code, like the tests/ directories.
 
 usage: coverage-merge.py <in.info> <out.info> [--ignore REGEX]
 """
@@ -40,33 +41,54 @@ def parse(path):
 MARKER = re.compile(r"LCOV_EXCL_(START|STOP|LINE)\b:?\s*(.*)")
 
 
+def test_modules(lines):
+    """Line numbers of inline `#[cfg(test)] mod name { ... }` modules."""
+    excluded = set()
+    number = 0
+    while number < len(lines):
+        if lines[number].strip() == "#[cfg(test)]" and number + 1 < len(lines) and re.match(
+            r"\s*(pub(\(crate\))?\s+)?mod\s+\w+\s*\{\s*$", lines[number + 1]
+        ):
+            depth, end = 0, len(lines)
+            for index in range(number + 1, len(lines)):
+                depth += lines[index].count("{") - lines[index].count("}")
+                if depth == 0:
+                    end = index + 1
+                    break
+            excluded.update(range(number + 1, end + 1))
+            number = end
+        number += 1
+    return excluded
+
+
 def exclusions(path):
     """Line numbers left out of the report, with the reason for each range."""
-    excluded, ranges = set(), []
-    start = reason = None
     with open(path, encoding="utf-8") as source:
-        for number, text in enumerate(source, 1):
-            found = MARKER.search(text)
-            if not found:
-                if start is not None:
-                    excluded.add(number)
-                continue
-            kind, why = found.group(1), found.group(2).strip()
-            if kind == "STOP":
-                if start is None:
-                    sys.exit(f"{path}:{number}: LCOV_EXCL_STOP without START")
-                ranges.append((start, number, reason))
-                start = None
-                continue
-            if not why:
-                sys.exit(f"{path}:{number}: LCOV_EXCL_{kind} needs a reason")
-            if kind == "LINE":
+        lines = source.readlines()
+    excluded, ranges = test_modules(lines), []
+    start = reason = None
+    for number, text in enumerate(lines, 1):
+        found = MARKER.search(text)
+        if not found:
+            if start is not None:
                 excluded.add(number)
-                ranges.append((number, number, why))
-            elif start is not None:
-                sys.exit(f"{path}:{number}: nested LCOV_EXCL_START")
-            else:
-                start, reason = number, why
+            continue
+        kind, why = found.group(1), found.group(2).strip()
+        if kind == "STOP":
+            if start is None:
+                sys.exit(f"{path}:{number}: LCOV_EXCL_STOP without START")
+            ranges.append((start, number, reason))
+            start = None
+            continue
+        if not why:
+            sys.exit(f"{path}:{number}: LCOV_EXCL_{kind} needs a reason")
+        if kind == "LINE":
+            excluded.add(number)
+            ranges.append((number, number, why))
+        elif start is not None:
+            sys.exit(f"{path}:{number}: nested LCOV_EXCL_START")
+        else:
+            start, reason = number, why
     if start is not None:
         sys.exit(f"{path}:{start}: LCOV_EXCL_START without STOP")
     return excluded, ranges

@@ -1025,10 +1025,7 @@ impl MatrixState {
         let weak = widget.downgrade();
         drag.connect_drag_begin(move |_, drag| {
             if let Some(widget) = weak.upgrade() {
-                let paintable = gtk::WidgetPaintable::new(Some(&widget));
-                let picture = gtk::Picture::for_paintable(&paintable);
-                picture.set_size_request(widget.width().max(120), widget.height().max(240));
-                gtk::DragIcon::for_drag(drag).set_child(Some(&picture));
+                gtk::DragIcon::for_drag(drag).set_child(Some(&drag_preview(&widget))); // LCOV_EXCL_LINE: a drag begins only from compositor pointer input
                 widget.set_opacity(0.35);
             }
         });
@@ -1119,6 +1116,12 @@ fn shift<T: PartialEq>(order: &mut Vec<T>, id: &T, delta: i32) -> bool {
     order.insert(destination, value);
     true
 }
+/// A live picture of the strip being dragged, at least strip-sized.
+fn drag_preview(widget: &gtk::Box) -> gtk::Picture {
+    let picture = gtk::Picture::for_paintable(&gtk::WidgetPaintable::new(Some(widget)));
+    picture.set_size_request(widget.width().max(120), widget.height().max(240));
+    picture
+}
 fn grouping(widget: &gtk::Box, x: f64) -> bool {
     let width = widget.width().max(64) as f64;
     x >= width * 0.28 && x <= width * 0.72
@@ -1131,12 +1134,204 @@ fn clear_drop(widget: &gtk::Box) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::test_support::{Rig, icons};
+    use crate::ui::test_support::{Rig, descendants, icons};
+    use std::time::{Duration, Instant};
+
+    fn settle() {
+        while glib::MainContext::default().iteration(false) {}
+    }
+    #[track_caller]
+    fn wait_for(rig: &Rig, done: impl Fn(&AppSnapshot) -> bool) -> Arc<AppSnapshot> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            settle();
+            rig.finish_submissions();
+            let snapshot = rig.snapshot();
+            if done(&snapshot) {
+                return snapshot;
+            }
+            assert!(Instant::now() < deadline, "matrix fixture deadline");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    fn strip_button(view: &MatrixView, source: &str, label: &str) -> gtk::Button {
+        let rows = view.state.rows.borrow();
+        let row = &rows[&SourceId::new(source).unwrap()];
+        descendants::<gtk::Button>(&row.widget)
+            .into_iter()
+            .find(|button| button.label().as_deref() == Some(label))
+            .unwrap_or_else(|| panic!("{source} has no {label} button"))
+    }
+    /// Asserts that a new dialog now lies on top. Dialogs stack, and the
+    /// test never depends on closing one: libadwaita 1.5 keeps a closed dialog
+    /// listed as visible on a virtual display.
+    fn opened(window: &adw::Window, last: &mut Option<adw::Dialog>, what: &str) {
+        settle();
+        let top = window.visible_dialog();
+        assert!(top.is_some() && top != *last, "{what} dialog did not open");
+        *last = top;
+    }
+
+    #[test]
+    #[ignore = "requires the isolated installed GTK test runner"]
+    fn channel_strips_send_every_gesture_as_its_command() {
+        crate::ui::test_support::init_gtk();
+        let app = |id: &str, muted: bool| {
+            serde_json::json!({"id": id, "kind": "app", "name": id, "icon_name": "audio-x-generic-symbolic",
+                "match_app_names": [format!("{id}-bin")], "node_name": "", "level": 1.0,
+                "muted": muted, "protected": false, "group": "Play"})
+        };
+        let rig = Rig::with_sources(
+            serde_json::json!({"game": app("game", false), "music": app("music", true)}),
+            serde_json::json!({}),
+            vec![],
+        );
+        let view = MatrixView::new(icons(), rig.submitter());
+        let window = adw::Window::new();
+        window.set_content(Some(&view.widget));
+        window.present();
+        view.render(rig.snapshot());
+        let (game, music) = (
+            SourceId::new("game").unwrap(),
+            SourceId::new("music").unwrap(),
+        );
+        let personal = MixId::new("personal").unwrap();
+
+        // One strip per source, one vertical send per mix, labelled by mix.
+        assert_eq!(view.state.rows.borrow().len(), 2);
+        assert_eq!(view.state.cells.borrow().len(), 6);
+        let captions = view.state.send_captions.borrow()[&personal].clone();
+        assert!(captions.iter().all(|caption| caption.label() == "Personal"));
+
+        let send = view.state.cells.borrow()[&(game.clone(), personal.clone())].clone();
+        send.scale.set_value(0.3);
+        let snapshot = wait_for(&rig, |s| {
+            s.desired
+                .matrix
+                .cells
+                .get("game.personal")
+                .is_some_and(|c| c.volume == 0.3)
+        });
+        view.render(snapshot);
+        let trim = view.state.rows.borrow()[&game].fader.clone();
+        trim.scale.set_value(0.5);
+        wait_for(&rig, |s| s.desired.sources[&game].level == 0.5);
+        trim.mute.set_active(true);
+        let snapshot = wait_for(&rig, |s| s.desired.sources[&game].muted);
+        view.render(snapshot);
+
+        // A muted grouped source's switch unmutes it.
+        view.state.rows.borrow()[&music].switch.emit_clicked();
+        let snapshot = wait_for(&rig, |s| !s.desired.sources[&music].muted);
+        view.render(snapshot);
+        // A live member's switch hands the group to its next member.
+        view.state.rows.borrow()[&music].switch.emit_clicked();
+        let snapshot = wait_for(&rig, |s| {
+            !s.desired.sources[&game].muted && s.desired.sources[&music].muted
+        });
+        view.render(snapshot);
+
+        strip_button(&view, "game", "Move right").emit_clicked();
+        let snapshot = wait_for(&rig, |s| s.desired.sources.keys().next() == Some(&music));
+        view.render(snapshot);
+        strip_button(&view, "game", "Move left").emit_clicked();
+        let snapshot = wait_for(&rig, |s| s.desired.sources.keys().next() == Some(&game));
+        view.render(snapshot);
+        strip_button(&view, "music", "Leave group").emit_clicked();
+        let snapshot = wait_for(&rig, |s| s.desired.sources[&music].group.is_empty());
+        view.render(snapshot);
+
+        let mut shown = None;
+        strip_button(&view, "game", "Edit source…").emit_clicked();
+        opened(&window, &mut shown, "Edit Source");
+        strip_button(&view, "game", "Remove source").emit_clicked();
+        opened(&window, &mut shown, "Remove Source");
+        view.state.add_source.emit_clicked();
+        opened(&window, &mut shown, "Add Source");
+        view.state.add_mix.emit_clicked();
+        opened(&window, &mut shown, "Add Mix");
+        let master = |label: &str| {
+            let headers = view.state.masters.clone();
+            descendants::<gtk::Button>(&headers)
+                .into_iter()
+                .find(|button| button.label().as_deref() == Some(label))
+                .unwrap_or_else(|| panic!("no {label} in the masters"))
+        };
+        master("Rename Mix…").emit_clicked();
+        opened(&window, &mut shown, "Rename Mix");
+        master("Delete Mix").emit_clicked();
+        opened(&window, &mut shown, "Delete Mix");
+
+        // Dropping on a strip's middle groups; on its edge it reorders.
+        let target = view.state.rows.borrow()[&music].widget.clone();
+        let drop = target
+            .observe_controllers()
+            .into_iter()
+            .filter_map(|controller| controller.ok()?.downcast::<gtk::DropTarget>().ok())
+            .next()
+            .expect("strip drop target");
+        let middle = f64::from(target.width()) / 2.0;
+        let value = glib::BoxedValue("game".to_value());
+        let _: gdk::DragAction = drop.emit_by_name("motion", &[&middle, &10.0]);
+        let _: gdk::DragAction = drop.emit_by_name("motion", &[&1.0, &10.0]);
+        drop.emit_by_name::<()>("leave", &[]);
+        assert!(drop.emit_by_name::<bool>("drop", &[&value, &middle, &10.0]));
+        let snapshot = wait_for(&rig, |s| {
+            s.desired.sources[&game].group == s.desired.sources[&music].group
+                && !s.desired.sources[&game].group.is_empty()
+        });
+        view.render(snapshot);
+        let target = view.state.rows.borrow()[&music].widget.clone();
+        let drop = target
+            .observe_controllers()
+            .into_iter()
+            .filter_map(|controller| controller.ok()?.downcast::<gtk::DropTarget>().ok())
+            .next()
+            .unwrap();
+        // At the edge, the dragged strip takes the target's place in the order.
+        assert!(drop.emit_by_name::<bool>("drop", &[&value, &1.0, &10.0]));
+        let snapshot = wait_for(&rig, |s| s.desired.sources.keys().next() == Some(&music));
+        view.render(snapshot);
+        assert!(
+            !drop.emit_by_name::<bool>(
+                "drop",
+                &[&glib::BoxedValue("music".to_value()), &1.0, &10.0]
+            ),
+            "a strip cannot be dropped on itself"
+        );
+        assert!(
+            !drop
+                .emit_by_name::<bool>("drop", &[&glib::BoxedValue("gone".to_value()), &1.0, &10.0])
+        );
+
+        let preview = drag_preview(&target);
+        let (width, height) = preview.size_request();
+        assert!(width >= 120 && height >= 240);
+
+        // Renaming a mix relabels the sends that feed it.
+        let mut renamed = (*rig.snapshot()).clone();
+        let mut desired = (*renamed.desired).clone();
+        desired.mixes.get_mut(&personal).unwrap().name = "Monitor Mix".into();
+        renamed.desired = Arc::new(desired);
+        view.render(Arc::new(renamed));
+        let captions = view.state.send_captions.borrow()[&personal].clone();
+        assert!(captions.iter().all(|caption| caption.label() == "Monitor"));
+
+        // A menu choice whose view is gone by the time it runs does nothing.
+        let before = window.visible_dialog();
+        assert_eq!(before, shown);
+        strip_button(&view, "game", "Edit source…").emit_clicked();
+        strip_button(&view, "game", "Remove source").emit_clicked();
+        std::mem::drop(view);
+        settle();
+        assert_eq!(window.visible_dialog(), before, "no dialog opened");
+        window.destroy();
+    }
 
     #[test]
     #[ignore = "requires the isolated installed GTK test runner"]
     fn paired_master_edits_preserve_level_and_mute() {
-        adw::init().expect("private GTK display");
+        crate::ui::test_support::init_gtk();
         for mute_first in [false, true] {
             let rig = Rig::new(
                 serde_json::json!({
@@ -1186,7 +1381,7 @@ mod tests {
     #[test]
     #[ignore = "requires the isolated installed GTK test runner"]
     fn strip_faders_are_vertical_with_a_usable_throw() {
-        adw::init().expect("private GTK display");
+        crate::ui::test_support::init_gtk();
         let rig = Rig::new(serde_json::json!({}), vec![]);
         let view = MatrixView::new(icons(), rig.submitter());
         view.render(rig.snapshot());

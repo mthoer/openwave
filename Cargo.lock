@@ -898,6 +898,7 @@ dependencies = [
  "openwave-core",
  "openwave-runtime",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
