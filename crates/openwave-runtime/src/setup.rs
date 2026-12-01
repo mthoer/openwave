@@ -488,3 +488,167 @@ pub fn remove_udev() -> Result<()> {
     dir.sync_all()?;
     update_rules(&service::NativeCommands)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        os::unix::{fs::PermissionsExt, process::ExitStatusExt},
+        process::{ExitStatus, Output},
+        sync::Mutex,
+    };
+
+    /// udevadm stand-in: fails the n-th call (0-based) when asked to.
+    struct Udevadm {
+        fail_at: Option<usize>,
+        calls: Mutex<Vec<Vec<String>>>,
+    }
+    impl HostCommands for Udevadm {
+        fn available(&self, _: &str) -> bool {
+            true
+        }
+        fn run(&self, _: &str, args: &[String], _: Duration) -> Result<Output> {
+            let mut calls = self.calls.lock().unwrap();
+            let failing = self.fail_at == Some(calls.len());
+            calls.push(args.to_vec());
+            Ok(Output {
+                status: ExitStatus::from_raw(if failing { 1 << 8 } else { 0 }),
+                stdout: b"out ".to_vec(),
+                stderr: b"err".to_vec(),
+            })
+        }
+        fn package_owner(
+            &self,
+            _: &[PathBuf],
+        ) -> Result<Option<crate::installation::InstallMethod>> {
+            Ok(None)
+        }
+    }
+    fn udevadm(fail_at: Option<usize>) -> Udevadm {
+        Udevadm {
+            fail_at,
+            calls: Mutex::new(Vec::new()),
+        }
+    }
+
+    #[test]
+    fn only_complete_exact_rules_count_as_ours() {
+        let rule = |text: &str| owned_rule_file(text);
+        let one = udev_rules().lines().next().unwrap().to_owned();
+        assert!(rule(&format!("# comment\n\n{one}\n")));
+        assert!(!rule(""), "an empty file is not ours");
+        assert!(!rule(&format!("{one}, MODE=\"0666\"")), "duplicate field");
+        assert!(
+            !rule(&one.replace("\"007d\"", "\"07d\"")),
+            "short product id"
+        );
+        assert!(
+            !rule(&one.replace("0fd9", "1234").replace("007d", "5678")),
+            "foreign device"
+        );
+        assert!(
+            !rule(&one.replace("MODE=\"0666\"", "MODE=\"0600\"")),
+            "other mode"
+        );
+    }
+
+    #[test]
+    fn rule_changes_need_root_and_reload_udev_for_every_profile() {
+        if !rustix::process::geteuid().is_root() {
+            for operation in [install_udev, remove_udev] {
+                assert_eq!(operation().unwrap_err().code, ErrorCode::Unsupported);
+            }
+        }
+        if service::find_program("udevadm").is_none() {
+            eprintln!("udevadm is unavailable; skipping the reload check");
+            return;
+        }
+        let commands = udevadm(None);
+        update_rules(&commands).unwrap();
+        let calls = commands.calls.lock().unwrap();
+        assert_eq!(calls[0], ["control", "--reload-rules"]);
+        assert_eq!(calls.len(), 1 + PROFILES.len(), "one trigger per profile");
+        drop(calls);
+        let reload = update_rules(&udevadm(Some(0))).unwrap_err();
+        assert!(reload.message.starts_with("udevadm reload failed: out err"));
+        let trigger = update_rules(&udevadm(Some(1))).unwrap_err();
+        assert!(trigger.message.starts_with("udevadm trigger for 0fd9:"));
+    }
+
+    #[test]
+    fn setup_writes_the_mix_sinks_it_renders() {
+        let root = tempfile::tempdir().unwrap();
+        let host = HostContext {
+            home: root.path().join("home"),
+            config_home: root.path().join("config"),
+            data_home: root.path().join("data"),
+            udev_directory: root.path().join("udev"),
+            runit_link: root.path().join("runit/link"),
+            runit_definition: root.path().join("runit/definition"),
+            username: "fixture".into(),
+            uid: 1000,
+            durable_bins: Vec::new(),
+            sandboxed: false,
+            commands: std::sync::Arc::new(udevadm(None)),
+        };
+        write_mixes_conf_with(&default_mixes(), &host).unwrap();
+        assert_eq!(
+            fs::read_to_string(mixes_path(&host)).unwrap(),
+            render_mixes_conf(&default_mixes()).unwrap()
+        );
+    }
+
+    #[test]
+    #[ignore = "requires OPENWAVE_DISPOSABLE_ROOT=1 in a disposable trusted-root filesystem"]
+    fn root_installs_replaces_and_removes_only_its_own_rule() {
+        assert_eq!(
+            std::env::var("OPENWAVE_DISPOSABLE_ROOT").as_deref(),
+            Ok("1"),
+            "disposable root filesystem required; never elevate the host test suite"
+        );
+        assert!(rustix::process::geteuid().is_root());
+        let directory = Path::new(RULE_DIRECTORY);
+        fs::create_dir_all(directory).unwrap();
+        let rule = directory.join(RULE_NAME);
+        let _ = fs::remove_file(&rule);
+        let _ = fs::remove_file(directory.join(OLD_RULE_NAME));
+        remove_udev().unwrap();
+
+        // udevadm may be unreachable from a namespace; the rule is written first.
+        let _ = install_udev();
+        assert_eq!(fs::read_to_string(&rule).unwrap(), udev_rules());
+        let _ = install_udev();
+        assert_eq!(fs::read_to_string(&rule).unwrap(), udev_rules());
+        let _ = remove_udev();
+        assert!(!rule.exists());
+
+        fs::write(&rule, "SUBSYSTEM==\"usb\", MODE=\"0666\"\n").unwrap();
+        assert_eq!(
+            install_udev().unwrap_err().message,
+            "USB rule has unowned content; preserved"
+        );
+        assert_eq!(
+            remove_udev().unwrap_err().message,
+            "USB rule has unowned content; preserved"
+        );
+        fs::write(&rule, udev_rules()).unwrap();
+        fs::set_permissions(&rule, fs::Permissions::from_mode(0o666)).unwrap();
+        assert_eq!(
+            install_udev().unwrap_err().message,
+            "Untrusted USB rule file; preserved"
+        );
+        fs::remove_file(&rule).unwrap();
+        std::os::unix::fs::symlink("/dev/null", &rule).unwrap();
+        assert!(
+            install_udev().is_err(),
+            "a symlinked rule is never followed"
+        );
+        fs::remove_file(&rule).unwrap();
+
+        let mode = fs::metadata(directory).unwrap().permissions().mode();
+        fs::set_permissions(directory, fs::Permissions::from_mode(0o777)).unwrap();
+        let untrusted = install_udev().unwrap_err();
+        fs::set_permissions(directory, fs::Permissions::from_mode(mode)).unwrap();
+        assert_eq!(untrusted.message, "Untrusted USB rules directory");
+    }
+}
