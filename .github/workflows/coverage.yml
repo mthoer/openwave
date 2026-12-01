@@ -48,30 +48,51 @@ jobs:
           rustup toolchain install 1.98.1 --profile minimal --component llvm-tools-preview
           cargo install --locked cargo-llvm-cov@0.9.2
           pipx install diff-cover==11.0.5
+      - name: Instrument every test process
+        # show-env lets tests run as ordinary processes (one per GTK test, some
+        # as root) while writing profiles for a single report.
+        run: cargo llvm-cov show-env --export-prefix > "$RUNNER_TEMP/coverage-env"
       - name: Run the workspace tests
         # Pass/fail is the Tests workflow's verdict; this job only measures.
         run: |
+          source "$RUNNER_TEMP/coverage-env"
           cargo llvm-cov clean --workspace
-          cargo llvm-cov --no-report --locked --workspace --ignore-run-fail
+          cargo test --locked --workspace --no-fail-fast || echo "::notice::failures are the Tests workflow's verdict"
       - name: Run the GTK widget tests
         # GTK binds to the first thread that initializes it, so each test gets
         # its own process, on a private display and session bus.
         run: |
-          tests=$(cargo llvm-cov --no-report --locked -p openwave-desktop --lib -- \
-            --list --ignored --format terse | sed -n 's/: test$//p')
-          for test in $tests; do
-            dbus-run-session -- xvfb-run -a cargo llvm-cov --no-report --locked \
-              -p openwave-desktop --lib -- --ignored --exact "$test" \
+          source "$RUNNER_TEMP/coverage-env"
+          cargo test --locked -p openwave-desktop --lib --no-run --message-format=json > gtk-tests.json
+          tests=$(jq -r 'select(.profile.test and .target.name == "openwave_desktop" and .executable) | .executable' gtk-tests.json | tail -1)
+          for test in $("$tests" --list --ignored --format terse | sed -n 's/: test$//p'); do
+            dbus-run-session -- xvfb-run -a "$tests" --ignored --exact "$test" \
               || echo "::warning::GTK test $test failed"
           done
+      - name: Run the disposable-root tests
+        # These tests need root on a filesystem that is thrown away afterwards
+        # and refuse to run otherwise. The runner VM is discarded after this
+        # job, so it is exactly that. Never run them as root on a real host.
+        run: |
+          source "$RUNNER_TEMP/coverage-env"
+          cargo test --locked -p openwave-runtime --lib --test installation --no-run \
+            --message-format=json > root-tests.json
+          for binary in $(jq -r 'select(.profile.test and .executable) | .executable' root-tests.json); do
+            for test in $("$binary" --list --ignored --format terse | sed -n 's/: test$//p'); do
+              sudo --preserve-env OPENWAVE_DISPOSABLE_ROOT=1 "$binary" --ignored --exact "$test" \
+                --test-threads=1 || echo "::warning::disposable-root test $test failed"
+            done
+          done
+          sudo chown -R "$(id -u):$(id -g)" target
       - name: Collect profiles of helpers started with a cleared environment
         # The runtime starts its maintenance helper without the parent's
         # environment, so those runs write default_*.profraw where they ran.
-        run: find . -path ./target -prune -o -name '*.profraw' -print0 | xargs -0r mv -t target/llvm-cov-target/
+        run: find . -path ./target -prune -o -name '*.profraw' -print0 | xargs -0r mv -t target/
       - name: Report
         # The default filter would drop sources that tests compile through
         # include!("../src/..."); the merge script keeps and folds them instead.
         run: |
+          source "$RUNNER_TEMP/coverage-env"
           cargo llvm-cov report --lcov --output-path raw.info --disable-default-ignore-filename-regex
           python3 -I scripts/coverage-merge.py raw.info lcov.info --ignore "$COVERAGE_IGNORE" | tee coverage.txt
           {
