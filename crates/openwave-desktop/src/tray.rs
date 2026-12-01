@@ -901,4 +901,329 @@ mod tests {
             &[("count", &2)]
         )));
     }
+
+    const WATCHER_XML: &str = r#"<node><interface name="org.kde.StatusNotifierWatcher">
+<method name="RegisterStatusNotifierItem"><arg name="service" type="s" direction="in"/></method>
+<property name="IsStatusNotifierHostRegistered" type="b" access="read"/>
+<signal name="StatusNotifierHostRegistered"/><signal name="StatusNotifierHostUnregistered"/>
+</interface></node>"#;
+
+    struct PrivateBus(std::process::Child, String);
+    impl PrivateBus {
+        fn start() -> Option<Self> {
+            use std::io::BufRead;
+            let mut child = std::process::Command::new("dbus-daemon")
+                .args(["--session", "--nofork", "--print-address=1"])
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .ok()?;
+            let mut address = String::new();
+            std::io::BufReader::new(child.stdout.take()?)
+                .read_line(&mut address)
+                .ok()?;
+            Some(Self(child, address.trim().into()))
+        }
+        fn connect(&self) -> gio::DBusConnection {
+            gio::DBusConnection::for_address_sync(
+                &self.1,
+                gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
+                    | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
+                None,
+                gio::Cancellable::NONE,
+            )
+            .unwrap()
+        }
+    }
+    impl Drop for PrivateBus {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// A panel host: owns the watcher name and records registrations.
+    struct Host {
+        connection: gio::DBusConnection,
+        hosting: Rc<Cell<bool>>,
+        registered: Rc<RefCell<Vec<String>>>,
+        _object: gio::RegistrationId,
+    }
+    impl Host {
+        fn start(bus: &PrivateBus) -> Self {
+            let connection = bus.connect();
+            let hosting = Rc::new(Cell::new(true));
+            let registered = Rc::new(RefCell::new(Vec::new()));
+            let info = gio::DBusNodeInfo::for_xml(WATCHER_XML)
+                .unwrap()
+                .lookup_interface(WATCHER)
+                .unwrap();
+            let (log, host) = (registered.clone(), hosting.clone());
+            let object = connection
+                .register_object(WATCHER_PATH, &info)
+                .method_call(move |_, _, _, _, _, params, invocation| {
+                    log.borrow_mut().push(params.get::<(String,)>().unwrap().0);
+                    invocation.return_value(None);
+                })
+                .property(move |_, _, _, _, _| host.get().to_variant())
+                .build()
+                .unwrap();
+            connection
+                .call_sync(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    "org.freedesktop.DBus",
+                    "RequestName",
+                    Some(&(WATCHER, 4u32).to_variant()),
+                    None,
+                    gio::DBusCallFlags::NONE,
+                    2000,
+                    gio::Cancellable::NONE,
+                )
+                .unwrap();
+            Self {
+                connection,
+                hosting,
+                registered,
+                _object: object,
+            }
+        }
+        fn signal(&self, interface: &str, name: &str, parameters: Option<&Variant>) {
+            self.connection
+                .emit_signal(None, WATCHER_PATH, interface, name, parameters)
+                .unwrap();
+        }
+    }
+
+    fn until(condition: impl Fn() -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !condition() {
+            assert!(std::time::Instant::now() < deadline, "tray bus deadline");
+            while glib::MainContext::default().iteration(false) {}
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// Calls the tray from the host's side while this thread serves the tray.
+    fn call(
+        connection: &gio::DBusConnection,
+        tray: &str,
+        path: &'static str,
+        interface: &'static str,
+        method: &'static str,
+        parameters: Variant,
+    ) -> std::result::Result<Variant, glib::Error> {
+        let (connection, tray) = (connection.clone(), tray.to_owned());
+        let (sent, received) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            let _ = sent.send(connection.call_sync(
+                Some(&tray),
+                path,
+                interface,
+                method,
+                Some(&parameters),
+                None,
+                gio::DBusCallFlags::NONE,
+                2000,
+                gio::Cancellable::NONE,
+            ));
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let reply = loop {
+            while glib::MainContext::default().iteration(false) {}
+            if let Ok(reply) = received.try_recv() {
+                break reply;
+            }
+            assert!(std::time::Instant::now() < deadline, "tray call deadline");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        worker.join().unwrap();
+        reply
+    }
+
+    #[test]
+    #[ignore = "requires the isolated installed GTK test runner"]
+    fn a_panel_host_registers_queries_and_drives_the_tray() {
+        crate::ui::test_support::init_gtk();
+        let Some(bus) = PrivateBus::start() else {
+            eprintln!("dbus-daemon is unavailable; skipping");
+            return;
+        };
+        let counter = || Rc::new(Cell::new(0u32));
+        let (opened, toggled, quit, hosted) = (counter(), counter(), counter(), counter());
+        let (o, t, q, h) = (
+            opened.clone(),
+            toggled.clone(),
+            quit.clone(),
+            hosted.clone(),
+        );
+        let tray = Tray::new(
+            bus.connect(),
+            crate::ui::test_support::icons(),
+            TrayCallbacks {
+                open: Rc::new(move || o.set(o.get() + 1)),
+                toggle_mute: Rc::new(move |_| t.set(t.get() + 1)),
+                quit: Rc::new(move || q.set(q.get() + 1)),
+                host_changed: Rc::new(move |active| {
+                    if active {
+                        h.set(h.get() + 1)
+                    }
+                }),
+            },
+        )
+        .unwrap();
+        assert!(!tray.host_known() && !tray.host_active());
+
+        // A host appears, says it hosts, and receives the registration.
+        let host = Host::start(&bus);
+        until(|| tray.host_active());
+        assert!(tray.host_known());
+        assert_eq!(hosted.get(), 1);
+        let item = host.registered.borrow()[0].clone();
+        let selected = muted("A", 1, Some(false));
+        tray.update(&snapshot(vec![selected.clone()], Some(0)));
+        tray.update(&snapshot(vec![selected], Some(0)));
+
+        let get = |interface: &str, name: &str| {
+            call(
+                &host.connection,
+                &item,
+                if interface == ITEM {
+                    ITEM_PATH
+                } else {
+                    MENU_PATH
+                },
+                PROPERTIES,
+                "Get",
+                (interface, name).to_variant(),
+            )
+            .unwrap()
+        };
+        for name in [
+            "Category",
+            "Id",
+            "Title",
+            "Status",
+            "IconName",
+            "IconThemePath",
+            "ToolTip",
+            "Menu",
+            "ItemIsMenu",
+        ] {
+            get(ITEM, name);
+        }
+        for name in ["Version", "TextDirection", "Status", "IconThemePath"] {
+            get(MENU, name);
+        }
+
+        // Clicks: primary and context open the app, middle toggles mute.
+        for method in ["Activate", "ContextMenu", "SecondaryActivate"] {
+            call(
+                &host.connection,
+                &item,
+                ITEM_PATH,
+                ITEM,
+                method,
+                (0i32, 0i32).to_variant(),
+            )
+            .unwrap();
+        }
+        assert!(
+            call(
+                &host.connection,
+                &item,
+                ITEM_PATH,
+                ITEM,
+                "Scroll",
+                (1i32, "vertical").to_variant()
+            )
+            .is_err()
+        );
+        until(|| opened.get() == 2 && toggled.get() == 1);
+
+        // The menu answers its layout and properties and runs Quit on click.
+        let menu = |method: &'static str, parameters: Variant| {
+            call(&host.connection, &item, MENU_PATH, MENU, method, parameters)
+        };
+        let layout = menu(
+            "GetLayout",
+            (0i32, -1i32, Vec::<String>::new()).to_variant(),
+        )
+        .unwrap();
+        assert_eq!(layout.child_value(1).child_value(2).n_children(), 4);
+        menu(
+            "GetLayout",
+            (2i32, 0i32, vec!["label".to_owned()]).to_variant(),
+        )
+        .unwrap();
+        menu(
+            "GetGroupProperties",
+            (Vec::<i32>::new(), Vec::<String>::new()).to_variant(),
+        )
+        .unwrap();
+        menu(
+            "GetGroupProperties",
+            (vec![1i32], vec!["label".to_owned()]).to_variant(),
+        )
+        .unwrap();
+        let label = menu("GetProperty", (1i32, "label").to_variant()).unwrap();
+        assert_eq!(
+            label
+                .child_value(0)
+                .as_variant()
+                .unwrap()
+                .get::<String>()
+                .unwrap(),
+            tr("Open OpenWave")
+        );
+        menu("GetProperty", (9i32, "label").to_variant()).unwrap();
+        menu("AboutToShow", (0i32,).to_variant()).unwrap();
+        let group = menu("AboutToShowGroup", (vec![0i32, 9],).to_variant()).unwrap();
+        assert_eq!(group.child_value(1).get::<Vec<i32>>().unwrap(), [9]);
+        for event in ["hovered", "clicked"] {
+            menu("Event", (4i32, event, 0i32.to_variant(), 0u32).to_variant()).unwrap();
+        }
+        until(|| quit.get() == 1);
+        assert!(
+            menu("GetLayout", ("wrong",).to_variant()).is_err(),
+            "bad arguments"
+        );
+        assert!(
+            menu("Event", ("wrong",).to_variant()).is_err(),
+            "bad event arguments"
+        );
+        assert!(menu("Unknown", ().to_variant()).is_err());
+
+        // The host stops hosting, starts again, unregisters, then disappears.
+        host.hosting.set(false);
+        let changed = |value: bool| {
+            (
+                WATCHER,
+                BTreeMap::from([(
+                    "IsStatusNotifierHostRegistered".to_owned(),
+                    value.to_variant(),
+                )]),
+                Vec::<String>::new(),
+            )
+                .to_variant()
+        };
+        host.signal(PROPERTIES, "PropertiesChanged", Some(&changed(false)));
+        until(|| !tray.host_active());
+        host.signal(
+            PROPERTIES,
+            "PropertiesChanged",
+            Some(&("other", Properties::new(), Vec::<String>::new()).to_variant()),
+        );
+        host.hosting.set(true);
+        host.signal(WATCHER, "StatusNotifierHostRegistered", None);
+        until(|| tray.host_active());
+        host.signal(WATCHER, "StatusNotifierHostUnregistered", None);
+        until(|| host.registered.borrow().len() >= 3);
+        host.connection.close_sync(gio::Cancellable::NONE).unwrap();
+        until(|| !tray.host_active());
+
+        tray.shutdown();
+        tray.shutdown();
+        tray.update(&snapshot(vec![], None));
+        assert!(!tray.host_active());
+    }
 }
