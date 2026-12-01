@@ -64,6 +64,10 @@ jobs:
               -p openwave-desktop --lib -- --ignored --exact "$test" \
               || echo "::warning::GTK test $test failed"
           done
+      - name: Collect profiles of helpers started with a cleared environment
+        # The runtime starts its maintenance helper without the parent's
+        # environment, so those runs write default_*.profraw where they ran.
+        run: find . -path ./target -prune -o -name '*.profraw' -print0 | xargs -0r mv -t target/llvm-cov-target/
       - name: Report
         # The default filter would drop sources that tests compile through
         # include!("../src/..."); the merge script keeps and folds them instead.

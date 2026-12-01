@@ -107,6 +107,15 @@ pub fn fixture_command(root: &Path) -> Command {
             command.args(["--tmpfs", "/proc/asound"]);
         }
         let binaries = executable.parent().unwrap().parent().unwrap();
+        // Under coverage, let the instrumented child write its profile where
+        // the parent's collector looks; otherwise the sandbox drops it.
+        if let Some(directory) = std::env::var_os("LLVM_PROFILE_FILE")
+            .as_deref()
+            .and_then(|profile| Path::new(profile).parent())
+            .filter(|directory| directory.is_dir())
+        {
+            command.arg("--bind").arg(directory).arg(directory);
+        }
         command
             .arg("--ro-bind")
             .arg(binaries)
