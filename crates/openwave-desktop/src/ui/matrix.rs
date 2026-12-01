@@ -27,8 +27,12 @@ pub struct MatrixView {
     state: Rc<MatrixState>,
 }
 struct MatrixState {
-    grid: gtk::Grid,
-    corner: gtk::Box,
+    /// Source channel strips, scrolling sideways when they outgrow the window.
+    strips: gtk::Box,
+    /// Mix master strips, docked at the end like an output section.
+    masters: gtk::Box,
+    add_source: gtk::Button,
+    add_mix: gtk::Button,
     icons: Rc<Icons>,
     submit: Submit,
     latest: Latest,
@@ -36,6 +40,8 @@ struct MatrixState {
     rows: RefCell<HashMap<SourceId, SourceRow>>,
     headers: RefCell<HashMap<MixId, MixHeader>>,
     cells: RefCell<HashMap<(SourceId, MixId), Fader>>,
+    /// Mix name captions under each strip's send faders, renamed with the mix.
+    send_captions: RefCell<HashMap<MixId, Vec<gtk::Label>>>,
     source_order: RefCell<Vec<SourceId>>,
     mix_order: RefCell<Vec<MixId>>,
 }
@@ -52,6 +58,7 @@ struct SourceRow {
     meter: gtk::LevelBar,
     fx: Option<FxControls>,
     meter_key: String,
+    sends: gtk::Box,
 }
 struct MixHeader {
     icon: gtk::Box,
@@ -142,36 +149,84 @@ fn menu_button(
 fn parent(widget: &impl IsA<gtk::Widget>) -> Option<gtk::Window> {
     widget.root()?.downcast::<gtk::Window>().ok()
 }
+fn strip_row() -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    padding(&row, 16, 16);
+    row
+}
+/// Dashed placeholder strip that opens an add dialog. A compact tile shows
+/// only the plus, keeping the master section narrow.
+fn add_tile(title: &str, class: &str, compact: bool) -> gtk::Button {
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    content.set_valign(gtk::Align::Center);
+    let plus = gtk::Image::from_icon_name("list-add-symbolic");
+    plus.set_pixel_size(24);
+    content.append(&plus);
+    if !compact {
+        content.append(&gtk::Label::new(Some(title)));
+    }
+    let button = gtk::Button::builder()
+        .child(&content)
+        .tooltip_text(title)
+        .build();
+    button.update_property(&[gtk::accessible::Property::Label(title)]);
+    button.add_css_class("openwave-add-tile");
+    button.add_css_class(class);
+    if compact {
+        button.add_css_class("openwave-add-compact");
+    }
+    button
+}
+/// Mixes keep a stable colour by position; sends and masters share it.
+fn mix_color(index: usize) -> String {
+    format!("openwave-mix-color-{}", index % 6)
+}
+fn short_name(name: &str) -> &str {
+    name.split_whitespace().next().unwrap_or(name)
+}
+fn vertical_meter() -> gtk::LevelBar {
+    let meter = gtk::LevelBar::for_interval(0.0, 1.0);
+    meter.set_orientation(gtk::Orientation::Vertical);
+    meter.set_inverted(true);
+    meter.set_size_request(6, -1);
+    meter.set_vexpand(true);
+    meter.add_css_class("openwave-level");
+    meter.add_offset_value("low", 0.70);
+    meter.add_offset_value("high", 0.90);
+    meter.add_offset_value("full", 1.0);
+    meter
+}
 
 impl MatrixView {
     pub fn new(icons: Rc<Icons>, submit: Submit) -> Self {
-        let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let widget = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         widget.add_css_class("openwave-matrix");
         let scroll = gtk::ScrolledWindow::builder()
             .vexpand(true)
             .hexpand(true)
+            .vscrollbar_policy(gtk::PolicyType::Automatic)
             .build();
         widget.append(&scroll);
-        let wrapper = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        scroll.set_child(Some(&wrapper));
-        // The add buttons live in the grid's otherwise empty top-left cell,
-        // above the source column, instead of spending a row of their own.
-        let corner = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        corner.set_size_request(400, 64);
-        corner.set_valign(gtk::Align::End);
-        corner.set_margin_bottom(6);
-        let grid = gtk::Grid::builder()
-            .row_spacing(6)
-            .column_spacing(6)
-            .margin_start(12)
-            .margin_end(12)
-            .margin_top(12)
-            .margin_bottom(12)
+        let strips = strip_row();
+        scroll.set_child(Some(&strips));
+        let console = gtk::ScrolledWindow::builder()
+            .vexpand(true)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_width(true)
             .build();
-        wrapper.append(&grid);
+        console.add_css_class("openwave-console");
+        // Masters keep their natural width; the source strips take the rest.
+        console.set_hexpand(false);
+        widget.append(&console);
+        let masters = strip_row();
+        console.set_child(Some(&masters));
+        let add_source = add_tile("Add Source", "openwave-add-source", false);
+        let add_mix = add_tile("Add Mix", "openwave-add-mix", true);
         let state = Rc::new(MatrixState {
-            grid,
-            corner: corner.clone(),
+            strips,
+            masters,
+            add_source: add_source.clone(),
+            add_mix: add_mix.clone(),
             icons,
             submit,
             latest: Rc::new(RefCell::new(Arc::new(AppSnapshot::default()))),
@@ -179,16 +234,11 @@ impl MatrixView {
             rows: RefCell::new(HashMap::new()),
             headers: RefCell::new(HashMap::new()),
             cells: RefCell::new(HashMap::new()),
+            send_captions: RefCell::new(HashMap::new()),
             source_order: RefCell::new(Vec::new()),
             mix_order: RefCell::new(Vec::new()),
         });
-        for (title, class, source) in [
-            ("+ Add Source", "openwave-add-source", true),
-            ("+ Add Mix", "openwave-add-mix", false),
-        ] {
-            let button = gtk::Button::with_label(title);
-            button.add_css_class(class);
-            corner.append(&button);
+        for (button, source) in [(&add_source, true), (&add_mix, false)] {
             let weak = Rc::downgrade(&state);
             button.connect_clicked(move |button| {
                 if let (Some(state), Some(parent)) = (weak.upgrade(), parent(button)) {
@@ -275,44 +325,59 @@ impl MatrixView {
 }
 impl MatrixState {
     fn rebuild(self: &Rc<Self>, snapshot: &AppSnapshot) {
-        while let Some(child) = self.grid.first_child() {
-            self.grid.remove(&child);
+        for row in [&self.strips, &self.masters] {
+            while let Some(child) = row.first_child() {
+                row.remove(&child);
+            }
         }
         self.rows.borrow_mut().clear();
         self.headers.borrow_mut().clear();
         self.cells.borrow_mut().clear();
+        self.send_captions.borrow_mut().clear();
         *self.source_order.borrow_mut() = snapshot.desired.sources.keys().cloned().collect();
         *self.mix_order.borrow_mut() = snapshot.desired.mixes.keys().cloned().collect();
-        self.grid.attach(&self.corner, 0, 0, 1, 1);
-        for (column, (id, mix)) in snapshot.desired.mixes.iter().enumerate() {
+        for (index, (id, mix)) in snapshot.desired.mixes.iter().enumerate() {
             let (widget, header) = self.build_header(mix);
-            self.grid.attach(&widget, column as i32 + 1, 0, 1, 1);
+            widget.add_css_class(&mix_color(index));
+            self.masters.append(&widget);
             self.headers.borrow_mut().insert(id.clone(), header);
         }
-        for (index, (id, source)) in snapshot.desired.sources.iter().enumerate() {
+        self.masters.append(&self.add_mix);
+        for (id, source) in &snapshot.desired.sources {
             let row = self.build_source(source);
-            self.grid.attach(&row.widget, 0, index as i32 + 1, 1, 1);
-            self.rows.borrow_mut().insert(id.clone(), row);
-            for (column, mid) in snapshot.desired.mixes.keys().enumerate() {
-                let cell = self.build_cell(id, mid);
-                self.grid
-                    .attach(&cell.widget, column as i32 + 1, index as i32 + 1, 1, 1);
+            self.strips.append(&row.widget);
+            for (index, (mid, mix)) in snapshot.desired.mixes.iter().enumerate() {
+                let (column, cell, caption) = self.build_cell(id, mix);
+                column.add_css_class(&mix_color(index));
+                row.sends.append(&column);
                 self.cells
                     .borrow_mut()
                     .insert((id.clone(), mid.clone()), cell);
+                self.send_captions
+                    .borrow_mut()
+                    .entry(mid.clone())
+                    .or_default()
+                    .push(caption);
             }
+            self.rows.borrow_mut().insert(id.clone(), row);
         }
+        self.strips.append(&self.add_source);
     }
-    fn build_cell(self: &Rc<Self>, source: &SourceId, mix: &MixId) -> Fader {
-        let cell = Fader::new(false, &format!("{source} send to {mix}"));
+    fn build_cell(self: &Rc<Self>, source: &SourceId, mix: &Mix) -> (gtk::Box, Fader, gtk::Label) {
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        column.add_css_class("openwave-send");
+        let cell = Fader::vertical(false, &format!("{source} send to {}", mix.id));
         cell.widget.add_css_class("openwave-mix-cell");
-        cell.widget.add_css_class("card");
-        // Padding comes from CSS, inside the card: margins here would sit
-        // outside it, narrowing the card below its header's width and
-        // leaving the percent label flush against the card's edge.
-        cell.widget.set_size_request(220, 64);
-        cell.scale.set_widget_name(&format!("send-{source}-{mix}"));
-        let (sid, mid, weak) = (source.clone(), mix.clone(), Rc::downgrade(self));
+        cell.widget.set_vexpand(true);
+        cell.scale
+            .set_widget_name(&format!("send-{source}-{}", mix.id));
+        column.append(&cell.widget);
+        let caption = label(short_name(&mix.name), 0, "openwave-send-caption");
+        caption.set_xalign(0.5);
+        caption.set_max_width_chars(8);
+        caption.set_tooltip_text(Some(&mix.name));
+        column.append(&caption);
+        let (sid, mid, weak) = (source.clone(), mix.id.clone(), Rc::downgrade(self));
         cell.connect_changed(LevelMute::FollowLevel, move |change| {
             if let Some(state) = weak.upgrade() {
                 let (level, muted, timing) = match change {
@@ -328,45 +393,34 @@ impl MatrixState {
                 });
             }
         });
-        cell
+        (column, cell, caption)
     }
     fn build_source(self: &Rc<Self>, source: &Source) -> SourceRow {
-        let widget = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let widget = gtk::Box::new(gtk::Orientation::Vertical, 6);
         widget.add_css_class("openwave-source-cell");
+        widget.add_css_class("openwave-strip");
         widget.add_css_class("card");
-        widget.set_size_request(400, 64);
-        let content = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        padding(&content, 12, 10);
-        content.set_hexpand(true);
+        padding(&widget, 0, 0);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        padding(&content, 10, 10);
+        content.set_vexpand(true);
         widget.append(&content);
-        let inner = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        content.append(&inner);
+        let top = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        content.append(&top);
         let handle = self.icons.image("list-drag-handle-symbolic", 14);
         handle.add_css_class("dim-label");
-        handle.set_tooltip_text(Some("Drag middle to group; edges to reorder"));
-        inner.append(&handle);
-        let icon = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        icon.append(&self.icons.image(&source.icon_name, 26));
-        inner.append(&icon);
-        let text = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        text.set_valign(gtk::Align::Center);
-        text.set_hexpand(true);
-        inner.append(&text);
-        let group = label("", 0, "openwave-group-badge");
-        group.set_max_width_chars(10);
-        text.append(&group);
-        let title = label(&source.name, 10, "heading");
-        text.append(&title);
-        let status = label("", 0, "dim-label");
-        status.set_max_width_chars(10);
-        status.add_css_class("caption");
-        text.append(&status);
+        handle.set_tooltip_text(Some(
+            "Drag the middle onto another strip to group; its edges to reorder",
+        ));
+        handle.set_hexpand(true);
+        handle.set_halign(gtk::Align::Start);
+        top.append(&handle);
         let switch = button(
             &self.icons,
             "mail-send-receive-symbolic",
             "Switch to this source",
         );
-        inner.append(&switch);
+        top.append(&switch);
         let (sid, weak) = (source.id.clone(), Rc::downgrade(self));
         switch.connect_clicked(move |_| {
             if let Some(state) = weak.upgrade() {
@@ -386,18 +440,41 @@ impl MatrixState {
                 }
             }
         });
-        let controls = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        content.append(&controls);
+        let menu = gtk::MenuButton::builder()
+            .icon_name("view-more-symbolic")
+            .valign(gtk::Align::Center)
+            .tooltip_text("Edit, order, group or remove")
+            .build();
+        menu.add_css_class("flat");
+        menu.add_css_class("circular");
+        top.append(&menu);
+        let icon = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        icon.add_css_class("openwave-strip-icon");
+        icon.set_halign(gtk::Align::Center);
+        icon.append(&self.icons.image(&source.icon_name, 30));
+        content.append(&icon);
+        let title = label(&source.name, 0, "heading");
+        title.set_xalign(0.5);
+        title.set_max_width_chars(12);
+        content.append(&title);
+        let group = label("", 0, "openwave-group-badge");
+        group.set_xalign(0.5);
+        group.set_max_width_chars(12);
+        content.append(&group);
+        let status = label("", 0, "dim-label");
+        status.set_xalign(0.5);
+        status.set_max_width_chars(12);
+        status.add_css_class("caption");
+        content.append(&status);
         let fader = Fader::new(
             source.kind == SourceKind::Device,
             &format!("{} source trim", source.name),
         );
-        fader.scale.set_size_request(110, -1);
+        fader.widget.add_css_class("openwave-trim");
         fader
             .scale
             .set_widget_name(&format!("source-{}-trim", source.id));
-        fader.widget.set_hexpand(true);
-        controls.append(&fader.widget);
+        content.append(&fader.widget);
         let (sid, weak) = (source.id.clone(), Rc::downgrade(self));
         fader.connect_changed(LevelMute::Independent, move |change| {
             if let Some(state) = weak.upgrade() {
@@ -413,15 +490,21 @@ impl MatrixState {
                 (state.submit)(command);
             }
         });
-        let meter = meter(56, 8);
-        controls.append(&meter);
+        let meter = meter(-1, 6);
+        meter.set_hexpand(true);
+        content.append(&meter);
+        let sends = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        sends.set_homogeneous(true);
+        sends.set_vexpand(true);
+        sends.set_halign(gtk::Align::Center);
+        sends.add_css_class("openwave-sends");
+        content.append(&sends);
         let fx_button = gtk::MenuButton::builder()
             .label("FX")
-            .valign(gtk::Align::Center)
             .tooltip_text("Effects: low cut, gate, compressor, EQ, delay")
             .build();
-        fx_button.add_css_class("flat");
-        controls.append(&fx_button);
+        fx_button.add_css_class("openwave-fx");
+        content.append(&fx_button);
         let fx = if source.kind == SourceKind::Device {
             let (sid, weak) = (source.id.clone(), Rc::downgrade(self));
             let (calibration_source, calibration_state) = (source.id.clone(), Rc::downgrade(self));
@@ -449,46 +532,26 @@ impl MatrixState {
             reserve(&fx_button, false);
             None
         };
-        let edit = button(&self.icons, "document-edit-symbolic", "Edit source");
-        inner.append(&edit);
-        let (sid, weak) = (source.id.clone(), Rc::downgrade(self));
-        edit.connect_clicked(move |button| {
-            if let (Some(state), Some(parent)) = (weak.upgrade(), parent(button)) {
-                dialogs::edit_source(
-                    &parent,
-                    &sid,
-                    state.latest.borrow().clone(),
-                    state.icons.clone(),
-                    state.submit.clone(),
-                );
-            }
-        });
-        let remove = button(&self.icons, "window-close-symbolic", "Remove source");
-        inner.append(&remove);
-        let (sid, weak) = (source.id.clone(), Rc::downgrade(self));
-        remove.connect_clicked(move |button| {
-            if let (Some(state), Some(parent)) = (weak.upgrade(), parent(button)) {
-                dialogs::remove_source(
-                    &parent,
-                    &sid,
-                    state.latest.borrow().clone(),
-                    state.submit.clone(),
-                );
-            }
-        });
-        let order_menu = gtk::MenuButton::builder()
-            .icon_name("view-more-symbolic")
-            .valign(gtk::Align::Center)
-            .tooltip_text("Source order and group")
-            .build();
-        order_menu.add_css_class("flat");
-        inner.append(&order_menu);
         let pop = gtk::Popover::new();
         let body = gtk::Box::new(gtk::Orientation::Vertical, 2);
         padding(&body, 8, 8);
         pop.set_child(Some(&body));
-        order_menu.set_popover(Some(&pop));
-        for (text, delta) in [("Move up", -1), ("Move down", 1)] {
+        menu.set_popover(Some(&pop));
+        let (sid, weak) = (source.id.clone(), Rc::downgrade(self));
+        menu_button(&pop, &body, "Edit source…", move || {
+            if let Some(state) = weak.upgrade() {
+                if let Some(parent) = parent(&state.strips) {
+                    dialogs::edit_source(
+                        &parent,
+                        &sid,
+                        state.latest.borrow().clone(),
+                        state.icons.clone(),
+                        state.submit.clone(),
+                    );
+                }
+            }
+        });
+        for (text, delta) in [("Move left", -1), ("Move right", 1)] {
             let (sid, weak) = (source.id.clone(), Rc::downgrade(self));
             menu_button(&pop, &body, text, move || {
                 if let Some(state) = weak.upgrade() {
@@ -504,6 +567,20 @@ impl MatrixState {
                 });
             }
         });
+        let (sid, weak) = (source.id.clone(), Rc::downgrade(self));
+        let remove = menu_button(&pop, &body, "Remove source", move || {
+            if let Some(state) = weak.upgrade() {
+                if let Some(parent) = parent(&state.strips) {
+                    dialogs::remove_source(
+                        &parent,
+                        &sid,
+                        state.latest.borrow().clone(),
+                        state.submit.clone(),
+                    );
+                }
+            }
+        });
+        remove.add_css_class("error");
         self.drag_source(&widget, &source.id);
         SourceRow {
             widget,
@@ -518,40 +595,52 @@ impl MatrixState {
             meter,
             fx,
             meter_key: format!("src:{}", source.id),
+            sends,
         }
     }
     fn build_header(self: &Rc<Self>, mix: &Mix) -> (gtk::Box, MixHeader) {
-        let widget = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        let widget = gtk::Box::new(gtk::Orientation::Vertical, 6);
         widget.add_css_class("openwave-mix-header");
+        widget.add_css_class("openwave-strip");
         widget.add_css_class("card");
-        widget.set_size_request(220, 78);
-        let column = gtk::Box::new(gtk::Orientation::Vertical, 1);
+        let accent = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        accent.add_css_class("openwave-mix-accent");
+        widget.append(&accent);
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 4);
         padding(&column, 10, 8);
-        column.set_hexpand(true);
+        column.set_vexpand(true);
         widget.append(&column);
-        let inner = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        let inner = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         column.append(&inner);
         let icon = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        icon.add_css_class("openwave-mix-icon");
+        icon.set_hexpand(true);
+        icon.set_halign(gtk::Align::Start);
         icon.append(&self.icons.image(&mix.icon_name, 22));
         inner.append(&icon);
         let text = gtk::Box::new(gtk::Orientation::Vertical, 1);
-        text.set_valign(gtk::Align::Center);
-        text.set_hexpand(true);
-        inner.append(&text);
-        let title = label(&mix.name, 14, "heading");
+        column.append(&text);
+        let title = label(&mix.name, 0, "heading");
+        title.set_max_width_chars(12);
         text.append(&title);
-        let subtitle = label(&mix.subtitle, 16, "caption");
+        let subtitle = label(&mix.subtitle, 0, "caption");
+        subtitle.set_max_width_chars(12);
         subtitle.add_css_class("dim-label");
         text.append(&subtitle);
-        let output = label("", 16, "caption");
-        output.add_css_class("dim-label");
+        let output = label("", 0, "caption");
+        output.set_max_width_chars(12);
+        output.add_css_class("openwave-mix-output");
         text.append(&output);
-        let fader = Fader::new(false, &format!("{} master volume", mix.name));
-        fader.scale.set_size_request(110, -1);
+        let console = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        console.set_vexpand(true);
+        console.set_halign(gtk::Align::Center);
+        column.append(&console);
+        let fader = Fader::vertical(false, &format!("{} master volume", mix.name));
+        fader.widget.set_vexpand(true);
         fader
             .scale
             .set_widget_name(&format!("mix-{}-master", mix.id));
-        column.append(&fader.widget);
+        console.append(&fader.widget);
         let (mid, weak) = (mix.id.clone(), Rc::downgrade(self));
         fader.connect_changed(LevelMute::Independent, move |change| {
             if let Some(state) = weak.upgrade() {
@@ -564,8 +653,10 @@ impl MatrixState {
                 });
             }
         });
-        let meter = meter(-1, 6);
-        column.append(&meter);
+        let meter = vertical_meter();
+        meter.set_margin_top(24);
+        meter.set_margin_bottom(44);
+        console.append(&meter);
         let menu = gtk::MenuButton::builder()
             .icon_name("view-more-symbolic")
             .valign(gtk::Align::Center)
@@ -633,7 +724,7 @@ impl MatrixState {
         let (mid, weak) = (mix.id.clone(), Rc::downgrade(self));
         menu_button(&pop, &body, "Rename Mix…", move || {
             if let Some(state) = weak.upgrade() {
-                if let Some(parent) = parent(&state.grid) {
+                if let Some(parent) = parent(&state.strips) {
                     dialogs::edit_mix(
                         &parent,
                         &mid,
@@ -665,7 +756,7 @@ impl MatrixState {
         let (mid, weak) = (mix.id.clone(), Rc::downgrade(self));
         let remove = menu_button(&pop, &body, "Delete Mix", move || {
             if let Some(state) = weak.upgrade() {
-                if let Some(parent) = parent(&state.grid) {
+                if let Some(parent) = parent(&state.strips) {
                     dialogs::remove_mix(
                         &parent,
                         &mid,
@@ -752,7 +843,7 @@ impl MatrixState {
                 row.status.set_visible(!available || waiting);
                 css(&row.widget, "openwave-source-waiting", waiting);
                 css(&row.title, "dim-label", !available);
-                reserve(&row.remove, !source.protected || !available);
+                row.remove.set_sensitive(!source.protected || !available);
                 row.remove.set_tooltip_text(Some(if source.protected {
                     "Remove disconnected device"
                 } else {
@@ -786,6 +877,10 @@ impl MatrixState {
                 // An empty subtitle still holds its line, so every header's
                 // fader and meter sit at the same height across the row.
                 header.subtitle.set_label(&mix.subtitle);
+                for caption in self.send_captions.borrow().get(id).into_iter().flatten() {
+                    caption.set_label(short_name(&mix.name));
+                    caption.set_tooltip_text(Some(&mix.name));
+                }
                 let master_label = format!("{} master volume", mix.name);
                 header.fader.scale.set_tooltip_text(Some(&master_label));
                 header
@@ -932,7 +1027,7 @@ impl MatrixState {
             if let Some(widget) = weak.upgrade() {
                 let paintable = gtk::WidgetPaintable::new(Some(&widget));
                 let picture = gtk::Picture::for_paintable(&paintable);
-                picture.set_size_request(widget.width().max(320), widget.height().max(64));
+                picture.set_size_request(widget.width().max(120), widget.height().max(240));
                 gtk::DragIcon::for_drag(drag).set_child(Some(&picture));
                 widget.set_opacity(0.35);
             }
@@ -953,9 +1048,9 @@ impl MatrixState {
         widget.add_controller(drag);
         let drop = gtk::DropTarget::new(String::static_type(), gdk::DragAction::MOVE);
         let weak = widget.downgrade();
-        drop.connect_motion(move |_, _, y| {
+        drop.connect_motion(move |_, x, _| {
             if let Some(widget) = weak.upgrade() {
-                let grouping = grouping(&widget, y);
+                let grouping = grouping(&widget, x);
                 css(&widget, "openwave-drop-group", grouping);
                 css(&widget, "openwave-drop-target", !grouping);
             }
@@ -969,7 +1064,7 @@ impl MatrixState {
         });
         let (target, state, weak_widget) =
             (source.clone(), Rc::downgrade(self), widget.downgrade());
-        drop.connect_drop(move |_, value, _, y| {
+        drop.connect_drop(move |_, value, x, _| {
             let (Some(state), Some(widget), Ok(value)) = (
                 state.upgrade(),
                 weak_widget.upgrade(),
@@ -984,7 +1079,7 @@ impl MatrixState {
             if dragged == target || !state.latest.borrow().desired.sources.contains_key(&dragged) {
                 return false;
             }
-            let command = if grouping(&widget, y) {
+            let command = if grouping(&widget, x) {
                 AppCommand::JoinGroup {
                     source: dragged,
                     target: target.clone(),
@@ -1024,9 +1119,9 @@ fn shift<T: PartialEq>(order: &mut Vec<T>, id: &T, delta: i32) -> bool {
     order.insert(destination, value);
     true
 }
-fn grouping(widget: &gtk::Box, y: f64) -> bool {
-    let height = widget.height().max(64) as f64;
-    y >= height * 0.28 && y <= height * 0.72
+fn grouping(widget: &gtk::Box, x: f64) -> bool {
+    let width = widget.width().max(64) as f64;
+    x >= width * 0.28 && x <= width * 0.72
 }
 fn clear_drop(widget: &gtk::Box) {
     widget.remove_css_class("openwave-drop-group");
@@ -1090,25 +1185,24 @@ mod tests {
 
     #[test]
     #[ignore = "requires the isolated installed GTK test runner"]
-    fn master_slider_keeps_source_width_without_widening_header() {
+    fn strip_faders_are_vertical_with_a_usable_throw() {
         adw::init().expect("private GTK display");
         let rig = Rig::new(serde_json::json!({}), vec![]);
         let view = MatrixView::new(icons(), rig.submitter());
         view.render(rig.snapshot());
+        let height = |w: &gtk::Widget| w.measure(gtk::Orientation::Vertical, -1).0;
         let headers = view.state.headers.borrow();
         assert!(!headers.is_empty());
         for (id, header) in headers.iter() {
-            let card = std::iter::successors(header.fader.scale.parent(), |w| w.parent())
-                .find(|w| w.has_css_class("openwave-mix-header"))
-                .unwrap();
-            let width = |w: &gtk::Widget| w.measure(gtk::Orientation::Horizontal, -1).0;
-            let slider = width(header.fader.scale.upcast_ref());
-            let with = width(&card);
-            header.fader.widget.set_visible(false);
-            let without = width(&card);
-            header.fader.widget.set_visible(true);
-            assert!(slider >= 110, "{id} master slider {slider}px");
-            assert_eq!(with, without, "{id} master fader widens the header");
+            let scale = &header.fader.scale;
+            assert_eq!(scale.orientation(), gtk::Orientation::Vertical, "{id}");
+            assert!(scale.is_inverted(), "{id} master must rise upwards");
+            let throw = height(scale.upcast_ref());
+            assert!(throw >= 140, "{id} master fader {throw}px");
+        }
+        for ((source, mix), cell) in view.state.cells.borrow().iter() {
+            let throw = height(cell.scale.upcast_ref());
+            assert!(throw >= 140, "{source}->{mix} send fader {throw}px");
         }
     }
 }

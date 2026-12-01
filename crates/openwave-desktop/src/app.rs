@@ -467,6 +467,7 @@ impl AppUi {
     /// Development aid: `OPENWAVE_SNAPSHOT=<png>` renders the window once it has
     /// settled, writes it to that path and quits. Wayland compositors do not let
     /// another process capture the window without an interactive prompt.
+    /// `OPENWAVE_SNAPSHOT_CONTENT=1` renders only the content, without dialogs.
     fn schedule_snapshot(self: &Rc<Self>) {
         let Some(path) = std::env::var_os("OPENWAVE_SNAPSHOT") else {
             return;
@@ -477,10 +478,30 @@ impl AppUi {
                 return;
             };
             let window = ui.window.upcast_ref::<gtk::Widget>();
-            let (width, height) = (window.width(), window.height());
-            let paintable = gtk::WidgetPaintable::new(Some(window));
+            let content = ui.window.content();
+            let target = match &content {
+                Some(content) if std::env::var_os("OPENWAVE_SNAPSHOT_CONTENT").is_some() => content,
+                _ => window,
+            };
+            let (width, height) = (target.width(), target.height());
             let snapshot = gtk::Snapshot::new();
-            paintable.snapshot(&snapshot, f64::from(width), f64::from(height));
+            if target != window {
+                // Content has no background of its own; the window paints it.
+                let shade = if adw::StyleManager::default().is_dark() {
+                    0.13
+                } else {
+                    0.98
+                };
+                snapshot.append_color(
+                    &gtk::gdk::RGBA::new(shade, shade, shade + 0.01, 1.0),
+                    &gtk::graphene::Rect::new(0.0, 0.0, width as f32, height as f32),
+                );
+            }
+            gtk::WidgetPaintable::new(Some(target)).snapshot(
+                &snapshot,
+                f64::from(width),
+                f64::from(height),
+            );
             let saved = match (
                 snapshot.to_node(),
                 window.native().and_then(|n| n.renderer()),
@@ -870,7 +891,9 @@ impl AppUi {
         sidebar.render(snapshot.clone());
         let active = matches!(snapshot.lifecycle, Lifecycle::Starting | Lifecycle::Running)
             && snapshot.setup_phase == SetupPhase::Ready;
-        matrix.widget.set_sensitive(active);
+        // A snapshot shows controls at full strength even while setup is pending.
+        let shown = active || std::env::var_os("OPENWAVE_SNAPSHOT").is_some();
+        matrix.widget.set_sensitive(shown);
         sidebar.widget.set_sensitive(active);
         let subtitle = snapshot
             .selected_unit

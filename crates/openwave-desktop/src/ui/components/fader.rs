@@ -28,31 +28,57 @@ pub(crate) struct Fader {
 
 impl Fader {
     pub(crate) fn new(capture: bool, label: &str) -> Self {
-        let widget = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        Self::build(gtk::Orientation::Horizontal, capture, label)
+    }
+
+    /// A channel-strip fader: level readout on top, throw upwards, mute below.
+    pub(crate) fn vertical(capture: bool, label: &str) -> Self {
+        Self::build(gtk::Orientation::Vertical, capture, label)
+    }
+
+    fn build(orientation: gtk::Orientation, capture: bool, label: &str) -> Self {
+        let vertical = orientation == gtk::Orientation::Vertical;
+        let widget = gtk::Box::new(orientation, if vertical { 6 } else { 8 });
         let mute = gtk::ToggleButton::builder()
             .valign(gtk::Align::Center)
+            .halign(gtk::Align::Center)
             .build();
         mute.add_css_class("flat");
         mute.add_css_class("circular");
-        let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.01);
+        let scale = gtk::Scale::with_range(orientation, 0.0, 1.0, 0.01);
         scale.set_draw_value(false);
         scale.set_round_digits(2);
-        scale.set_hexpand(true);
-        scale.set_valign(gtk::Align::Center);
+        if vertical {
+            scale.set_inverted(true);
+            scale.set_vexpand(true);
+            // A usable throw even without the stylesheet.
+            scale.set_size_request(-1, 160);
+            scale.set_halign(gtk::Align::Center);
+            scale.add_css_class("openwave-vfader");
+        } else {
+            scale.set_hexpand(true);
+            scale.set_valign(gtk::Align::Center);
+        }
         scale.add_css_class("openwave-mix-slider");
         scale.set_tooltip_text(Some(label));
         scale.update_property(&[gtk::accessible::Property::Label(label)]);
         let percent = gtk::Label::builder()
             .label("0%")
-            .xalign(1.0)
+            .xalign(if vertical { 0.5 } else { 1.0 })
             .width_chars(4)
             .build();
         for class in ["caption", "dim-label", "monospace"] {
             percent.add_css_class(class);
         }
-        widget.append(&mute);
-        widget.append(&scale);
-        widget.append(&percent);
+        if vertical {
+            widget.append(&percent);
+            widget.append(&scale);
+            widget.append(&mute);
+        } else {
+            widget.append(&mute);
+            widget.append(&scale);
+            widget.append(&percent);
+        }
         Self {
             widget,
             level: Rc::new(SnapshotScale::new(scale.clone())),

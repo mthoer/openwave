@@ -16,7 +16,7 @@
   <a href="#how-it-works">How it works</a>
 </p>
 
-> **Fork note:** this fork of [rikkichy/openwave](https://github.com/rikkichy/openwave) adds a USB reset for units that record only digital silence (manual and opt-in automatic), plus Fedora Atomic build tooling. See [Microphone records only silence](docs/troubleshooting.md#microphone-records-only-silence).
+> **Fork note:** this fork of [rikkichy/openwave](https://github.com/rikkichy/openwave) adds a channel-strip mixer layout, a USB reset for units that record only digital silence (manual and opt-in automatic), plus Fedora Atomic build tooling. See [Microphone records only silence](docs/troubleshooting.md#microphone-records-only-silence).
 
 OpenWave is an open-source, reverse-engineered alternative to Elgato Wave Link for controlling **Wave XLR**, **XLR Dock**, and **Wave:3** hardware on Linux. Adjust your microphone and headphones from a native desktop app, and route application and capture audio through a PipeWire mixing matrix. OpenWave is an independent project, not an Elgato product.
 
@@ -28,6 +28,7 @@ OpenWave is an open-source, reverse-engineered alternative to Elgato Wave Link f
 - **Hardware and system sync** — Polling at 10 Hz tracks physical buttons and knobs. Hardware mute and headphone volume synchronize with PipeWire/ALSA.
 - **Silent-microphone recovery** — Reset a unit's USB connection from the device panel or `openwave-probe reset`, or let the capture service do it once a recycled keepalive still records only exact zeros. Never resets a muted unit.
 - **Hotplug and capture readiness** — Adding or removing a device preserves other connected units. The daemon maintains a keepalive per Wave input; the mixer requires raw capture readiness before Wave playback.
+- **Channel-strip console** — Each source is a strip with its icon, input trim and meter, and one vertical send fader per mix. Mixes are colour-coded, and their master faders and output choice form a docked output section.
 - **Dynamic mixing** — Add application or hardware sources, independent mixes, per-send levels and outputs, with published capture inputs for OBS and voice applications.
 - **Scenes and remote controls** — Recall matrix levels and serial-bound hardware settings, or control the running app through typed session-bus actions. Scenes never include phantom power.
 - **Capture DSP** — Low cut, gate, compression, EQ, delay and optional mono, with cancellable raw-input calibration and explicit proposal acceptance.

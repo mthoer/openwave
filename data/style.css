@@ -5,25 +5,27 @@
 }
 
 .openwave-mix-slider highlight {
-    background-color: #4ade80;
+    background-color: @accent_bg_color;
     border-radius: 4px;
 }
 
 .openwave-mix-slider:disabled highlight {
-    background-color: alpha(#4ade80, 0.35);
+    background-color: alpha(@accent_bg_color, 0.35);
 }
 
 .openwave-mix-slider slider {
     min-width: 14px;
     min-height: 14px;
-    background-color: #3b82f6;
-    border: 2px solid alpha(black, 0.35);
+    /* Adwaita's -8px would leave a negative size without the border. */
+    margin: -5px;
+    background-color: #f2f2f5;
+    border: none;
     border-radius: 50%;
-    box-shadow: 0 1px 2px alpha(black, 0.4);
+    box-shadow: 0 0 0 1px alpha(black, 0.18), 0 1px 3px alpha(black, 0.45);
 }
 
 .openwave-mix-slider:disabled slider {
-    background-color: alpha(#3b82f6, 0.5);
+    background-color: alpha(#f2f2f5, 0.5);
 }
 
 .openwave-mix-header,
@@ -71,4 +73,171 @@ image.openwave-muted {
 /* Releasing here groups the dragged row with this one, rather than moving it. */
 .openwave-drop-group {
   box-shadow: inset 0 0 0 2px @accent_bg_color;
+}
+
+/* ---------- Channel-strip console ------------------------------------- */
+
+.openwave-strip {
+  border-radius: 16px;
+  min-width: 112px;
+}
+
+/* Source strips: icon tile, name, trim, then one vertical send per mix. */
+.openwave-strip-icon {
+  min-width: 56px;
+  min-height: 56px;
+  border-radius: 14px;
+  background-color: alpha(@card_fg_color, 0.08);
+  margin: 4px 0 2px 0;
+}
+.openwave-strip-icon image {
+  margin: 13px;
+}
+.openwave-trim .openwave-mix-slider {
+  min-width: 56px;
+}
+.openwave-sends {
+  margin-top: 6px;
+}
+.openwave-send {
+  min-width: 40px;
+}
+.openwave-send-caption {
+  font-size: 0.72em;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.openwave-fx {
+  font-size: 0.85em;
+}
+
+/* Vertical faders: a slim lit trough and a flat cap you can grab. */
+.openwave-vfader {
+  min-height: 170px;
+}
+.openwave-vfader trough {
+  min-width: 6px;
+  min-height: 170px;
+  border-radius: 3px;
+  background-color: alpha(@card_fg_color, 0.10);
+}
+.openwave-vfader highlight {
+  min-width: 6px;
+  border-radius: 3px;
+}
+.openwave-vfader slider {
+  min-width: 26px;
+  min-height: 12px;
+  margin: 0 -10px;
+  border-radius: 6px;
+  background-color: #f2f2f5;
+  border: none;
+  box-shadow: 0 0 0 1px alpha(black, 0.18), 0 1px 3px alpha(black, 0.45),
+    inset 0 -2px 0 alpha(black, 0.12);
+}
+.openwave-vfader:disabled slider {
+  background-color: alpha(#f2f2f5, 0.5);
+}
+
+/* Master strips form the output section at the end of the console. */
+.openwave-console {
+  background-color: alpha(@card_fg_color, 0.03);
+  border-left: 1px solid alpha(@card_fg_color, 0.08);
+}
+.openwave-mix-accent {
+  min-height: 4px;
+  border-radius: 16px 16px 0 0;
+}
+.openwave-mix-output {
+  font-weight: 600;
+}
+.openwave-mix-header .openwave-level trough {
+  min-width: 6px;
+  border-radius: 3px;
+}
+
+/* "Add" placeholders sit where the next strip would go. */
+.openwave-add-tile {
+  min-width: 112px;
+  border-radius: 16px;
+  border: 2px dashed alpha(@card_fg_color, 0.18);
+  background: none;
+  color: alpha(@card_fg_color, 0.6);
+}
+.openwave-add-compact {
+  min-width: 44px;
+}
+.openwave-add-tile:hover {
+  border-color: alpha(@accent_color, 0.7);
+  color: @accent_color;
+  background-color: alpha(@accent_color, 0.06);
+}
+
+/* Mix colours: a send fader and its mix master share one hue. Written out
+   per class because GTK 4.14 has no CSS custom properties. */
+.openwave-mix-color-0 .openwave-mix-slider highlight,
+.openwave-mix-color-0 .openwave-mix-accent {
+  background-color: #4ea1ff;
+}
+.openwave-mix-color-0 .openwave-mix-slider:disabled highlight {
+  background-color: alpha(#4ea1ff, 0.35);
+}
+.openwave-mix-color-0 .openwave-send-caption,
+.openwave-mix-color-0 .openwave-mix-icon {
+  color: #4ea1ff;
+}
+.openwave-mix-color-1 .openwave-mix-slider highlight,
+.openwave-mix-color-1 .openwave-mix-accent {
+  background-color: #3ccf91;
+}
+.openwave-mix-color-1 .openwave-mix-slider:disabled highlight {
+  background-color: alpha(#3ccf91, 0.35);
+}
+.openwave-mix-color-1 .openwave-send-caption,
+.openwave-mix-color-1 .openwave-mix-icon {
+  color: #3ccf91;
+}
+.openwave-mix-color-2 .openwave-mix-slider highlight,
+.openwave-mix-color-2 .openwave-mix-accent {
+  background-color: #f472b6;
+}
+.openwave-mix-color-2 .openwave-mix-slider:disabled highlight {
+  background-color: alpha(#f472b6, 0.35);
+}
+.openwave-mix-color-2 .openwave-send-caption,
+.openwave-mix-color-2 .openwave-mix-icon {
+  color: #f472b6;
+}
+.openwave-mix-color-3 .openwave-mix-slider highlight,
+.openwave-mix-color-3 .openwave-mix-accent {
+  background-color: #fbbf24;
+}
+.openwave-mix-color-3 .openwave-mix-slider:disabled highlight {
+  background-color: alpha(#fbbf24, 0.35);
+}
+.openwave-mix-color-3 .openwave-send-caption,
+.openwave-mix-color-3 .openwave-mix-icon {
+  color: #fbbf24;
+}
+.openwave-mix-color-4 .openwave-mix-slider highlight,
+.openwave-mix-color-4 .openwave-mix-accent {
+  background-color: #a78bfa;
+}
+.openwave-mix-color-4 .openwave-mix-slider:disabled highlight {
+  background-color: alpha(#a78bfa, 0.35);
+}
+.openwave-mix-color-4 .openwave-send-caption,
+.openwave-mix-color-4 .openwave-mix-icon {
+  color: #a78bfa;
+}
+.openwave-mix-color-5 .openwave-mix-slider highlight,
+.openwave-mix-color-5 .openwave-mix-accent {
+  background-color: #22d3ee;
+}
+.openwave-mix-color-5 .openwave-mix-slider:disabled highlight {
+  background-color: alpha(#22d3ee, 0.35);
+}
+.openwave-mix-color-5 .openwave-send-caption,
+.openwave-mix-color-5 .openwave-mix-icon {
+  color: #22d3ee;
 }
