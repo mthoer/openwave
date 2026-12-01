@@ -1,0 +1,1017 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: OpenWave\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Start hidden when a system tray host is available"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Disconnected"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Connection, service and routing status"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Scenes"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Application menu"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Reconnect"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Toggle device panel"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Operation was not accepted"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Stopping OpenWave; waiting for owned device and audio workers…"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Cannot stop OpenWave"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Applying scene; waiting for all device operations…"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Scene could not be completed."
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Operation could not be completed"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Scene applied."
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Scene finished with skipped or failed targets."
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Skipped"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Failed"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "{outcome} — {target}: {message}\n"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Scene partially applied"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "OpenWave could not start"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Shutdown incomplete"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "{error}\n\nMutations remain frozen. Move any stream named above to a non-OpenWave output, then close the window again to retry stopping owned workers."
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "{device} · {count} connected devices"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "{device} · Connected"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Save current as…"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Delete scene"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "Close"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+#: crates/openwave-desktop/src/ui/components/editor.rs
+#: crates/openwave-desktop/src/ui/dialogs.rs
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "Cancel"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Uninstall OpenWave…"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Set Up"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Update"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Retry Setup"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "Retry"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Continue"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Measure room noise"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Stay quiet for three seconds after pressing Record. Only the raw microphone is measured. Current effects and hardware gain stay unchanged; proposed settings require explicit confirmation."
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Recording room noise"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Please stay quiet."
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Measure speech"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Speak normally for five seconds after pressing Record."
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Recording speech"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Speak normally."
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Review calibration"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "{summary}\n\nGate: {gate} dB\nCompressor: {comp} dB, {ratio}:1\nLow cut: {lowcut} Hz\nHigh shelf: {high} dB{mono}"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Mono: enabled"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Calibration expired"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "{message}\n\nNo proposed settings were applied. Repeat the measurements with the current input."
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Keep current settings"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Record"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Apply"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Settings"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Reload interface"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Checking OpenWave setup"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Inspecting USB permissions, audio configuration and the capture service. No device controls are opened during setup inspection."
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "First-Time Setup"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "OpenWave needs to configure USB permissions and install the audio service.\n\nYou may be prompted for your password."
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Update USB Permissions"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "This version of OpenWave supports more devices, so the USB permission rule installed by an earlier version needs to be refreshed. Your existing setup is kept.\n\nYou will be prompted for your password once."
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Setting Up OpenWave"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Configuring USB permissions, user audio rules, mixes and the capture service. This window remains responsive."
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Setup Complete"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "{message}\n\nPlease replug your Elgato Wave device, then click Continue."
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Setup Failed"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Starting OpenWave"
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "Opening the device and audio workers. No host setup changes are made."
+msgstr ""
+
+#: crates/openwave-desktop/src/app.rs
+msgid "{message}\n\nResolve the problem, then retry starting OpenWave."
+msgstr ""
+
+#: crates/openwave-desktop/src/tray.rs
+msgid "Muted"
+msgstr ""
+
+#: crates/openwave-desktop/src/tray.rs
+msgid "Live"
+msgstr ""
+
+#: crates/openwave-desktop/src/tray.rs
+msgid "Status unavailable"
+msgstr ""
+
+#: crates/openwave-desktop/src/tray.rs
+msgid "Selected {device}: {state}"
+msgstr ""
+
+#: crates/openwave-desktop/src/tray.rs
+msgid "Unmute {device}"
+msgstr ""
+
+#: crates/openwave-desktop/src/tray.rs
+msgid "Mute {device}"
+msgstr ""
+
+#: crates/openwave-desktop/src/tray.rs
+msgid "No device connected"
+msgstr ""
+
+#: crates/openwave-desktop/src/tray.rs
+msgid "No device selected"
+msgstr ""
+
+#: crates/openwave-desktop/src/tray.rs
+msgid "Mute Mic (no device selected)"
+msgstr ""
+
+#: crates/openwave-desktop/src/tray.rs
+msgid "{count} other connected device is muted"
+msgstr ""
+
+#: crates/openwave-desktop/src/tray.rs
+msgid "{count} other connected devices are muted"
+msgstr ""
+
+#: crates/openwave-desktop/src/tray.rs
+msgid "Open OpenWave"
+msgstr ""
+
+#: crates/openwave-desktop/src/tray.rs
+msgid "Quit"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/components/fader.rs
+msgid "Unmute"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/components/fader.rs
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Mute"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/components/fx.rs
+msgid "Auto-calibrate microphone"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/components/fx.rs
+msgid "Off"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/components/fx.rs
+msgid "Low cut"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/components/fx.rs
+msgid "Gate"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/components/fx.rs
+msgid "Comp"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/components/fx.rs
+msgid "Mono"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/components/fx.rs
+msgid "Gate dB"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/components/fx.rs
+msgid "Comp dB"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/components/fx.rs
+msgid "Ratio"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/components/fx.rs
+msgid "Low dB"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/components/fx.rs
+msgid "Mid dB"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/components/fx.rs
+msgid "High dB"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/components/fx.rs
+msgid "Delay ms"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Generic"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Games"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Controller"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Music"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Player"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Voice"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Chat"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Browser"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Video"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Media"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Headphones"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Mic"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Speakers"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Stream"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Audio"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Send"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Icon"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Current"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "OK"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Device still connected"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Disconnect the device before removing its protected source row."
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "If the device is plugged back in, the row is offered again."
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "The bound application itself is not affected."
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "The capture device itself is not affected."
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Remove source?"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "This deletes “{source}” and its mix levels. {consequence}"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Remove"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Cannot delete the last mix"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "OpenWave needs at least one mix."
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Delete mix?"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "“{mix}” and its levels for every source are deleted, and the “{device}” audio device disappears. Anything recording or listening to it — OBS, Discord — loses that input until it is pointed somewhere else."
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Delete"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Rename Mix"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "Add Mix"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Name"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Mix name"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "The name is OpenWave's own label. The audio device other applications record from keeps the name it was created with, so renaming never breaks an OBS or Discord setup."
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Save"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Save Scene As"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Save the current source, mix and device levels. Effects and phantom power are not included."
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Scene name"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "Add Source"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "What should this row carry into your mixes?"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Application"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Follows every stream an app plays, now and later"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Capture Device"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "A microphone or line input, such as a headset mic"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Edit Source"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Pick Capture Device"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Pick Application"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Pick a microphone or line input. OpenWave mixes it into each mix at the level you set."
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Pick an application that's currently playing audio, or enter one manually if it isn't running yet."
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Enter manually…"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Bind an application that isn't running yet"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "No other capture devices. Connect a headset or microphone, then open this dialog again."
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Next"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Stop matching {name}"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Name and Icon"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Source name"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Applications"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Audio from any of these is gathered under this row's single fader."
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Add an application"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Add this name; separate several with commas"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "From running apps"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Nothing is playing"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "The capture device this row is bound to"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Group"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Group name"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/dialogs.rs
+msgid "Sources sharing a group are mutually exclusive: unmuting one mutes the others. Leave blank for none."
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "{source} send to {mix}"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "Drag the middle onto another strip to group; its edges to reorder"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "Switch to this source"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "Edit, order, group or remove"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "{source} source trim"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "FX"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "Effects: low cut, gate, compressor, EQ, delay"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "Edit source…"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "Move left"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "Move right"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "Leave group"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "Remove source"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "{mix} master volume"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "{mix} output, rename, delete"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "{mix} output"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "Published input: {input}\nopenwave_capture_{mix}"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "Rename Mix…"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "Delete Mix"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "Only one source in “{group}” is live at a time"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "Capture device not connected"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "Waiting for audio"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "Remove disconnected device"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "Not monitored"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "No output"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "No sources routed"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "Every source is at zero or muted for this mix. Raise a slider in this column."
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "Automatic — {output}"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "Automatic"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/matrix.rs
+msgid "{output} (unavailable)"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Device"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Microphone"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Toggle microphone mute"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Gain"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Microphone gain"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Lock gain"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "48V Phantom Power"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "For condenser microphones. Leave off for dynamic mics."
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Knob Controls"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "What the physical knob adjusts"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Volume"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Headphone volume"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Low Impedance"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "For low impedance headphones"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Monitor Mix"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Microphone / PC monitor mix"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Mic / PC monitoring balance"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Application settings"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Start at login"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Keeps mixes routed before you open anything"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Start in the tray"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "No window on login; open it from the tray icon"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "White"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Black"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Tray icon color"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "White for dark panels, black for light panels. Red when muted."
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Reset silent microphone"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "The capture service resets a device that records only silence. Never while muted."
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Device Info"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Firmware"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Serial"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Reset"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Reset USB connection"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Like replugging; fixes a microphone that records only silence"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/sidebar.rs
+msgid "Gain locked — click to unlock"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "Uninstall OpenWave"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "Inspecting installation…"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "Delete settings and saved scenes"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "Uninstall"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "Stopping OpenWave…"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "Waiting for device and audio workers. This window will remain responsive."
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "Uninstall OpenWave?"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "Prepare OpenWave removal?"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "Prepare removal"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "Settings and saved scenes are preserved unless selected above."
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "Removal is blocked. Follow the guidance above."
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "Installation inspection did not complete: {error}"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "Cannot inspect this installation"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "Removal did not complete"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "Routing may be stopped. Retry the remaining steps, or close OpenWave. Restart OpenWave to resume normal operation if it is still installed."
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "Close OpenWave"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "Some removal steps did not complete."
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "{error}\n\nAlready completed:\n{details}"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "OpenWave uninstalled"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "Removal preparation complete"
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "The application has not been removed."
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "Settings deletion was requested."
+msgstr ""
+
+#: crates/openwave-desktop/src/ui/uninstall.rs
+msgid "Your settings and saved scenes were preserved."
+msgstr ""

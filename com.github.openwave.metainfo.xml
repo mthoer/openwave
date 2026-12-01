@@ -5,6 +5,7 @@
   <project_license>MIT</project_license>
   <name>OpenWave</name>
   <summary>Control Elgato Wave hardware and route application audio</summary>
+  <summary xml:lang="de">Elgato-Wave-Hardware steuern und Anwendungsaudio routen</summary>
   <description>
     <p>OpenWave is a GTK4 and libadwaita control panel for Elgato Wave audio
     hardware on Linux, with a PipeWire mixing matrix for application and
@@ -13,6 +14,13 @@
     background services. The experimental Flatpak supplies the panel and
     routing tools only; host hardware permissions and services must be
     configured outside the sandbox.</p>
+    <p xml:lang="de">OpenWave ist ein GTK4- und libadwaita-Bedienfeld für Elgato-Wave-Audiohardware
+    unter Linux, mit einer PipeWire-Mixmatrix für Anwendungs- und Gerätequellen. Quellen
+    lassen sich auf unabhängige Mixe und Ausgabegeräte verteilen.</p>
+    <p xml:lang="de">Native Installationen unterstützen vom Benutzer verwaltete Hardwareberechtigungen
+    und Hintergrunddienste. Das experimentelle Flatpak liefert nur Bedienfeld und Routing;
+    Hardwareberechtigungen und Dienste des Hosts müssen außerhalb der Sandbox eingerichtet
+    werden.</p>
   </description>
   <launchable type="desktop-id">openwave.desktop</launchable>
   <url type="homepage">https://github.com/rikkichy/openwave</url>

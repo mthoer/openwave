@@ -2,6 +2,7 @@
 use crate::{
     Submit,
     actions::{ActionCallbacks, ActionRegistry},
+    i18n::{tr, trf},
     icons::Icons,
     tray::{Tray, TrayCallbacks},
     ui::{dialogs, matrix::MatrixView, sidebar::Sidebar, uninstall::UninstallDialog},
@@ -23,6 +24,7 @@ use std::{
 /// How long a snapshot waits for the first render to settle.
 const SNAPSHOT_SETTLE: Duration = Duration::from_secs(4);
 
+// LCOV_EXCL_START: the entry point starts the real runtime and the GTK main loop
 pub fn run(args: Vec<String>) -> i32 {
     if let Err(error) = openwave_runtime::process::require_user() {
         eprintln!("openwave: {error}");
@@ -45,7 +47,7 @@ pub fn run(args: Vec<String>) -> i32 {
         glib::Char::from(b'\0'),
         glib::OptionFlags::NONE,
         glib::OptionArg::None,
-        "Start hidden when a system tray host is available",
+        tr("Start hidden when a system tray host is available"),
         None,
     );
     let state: Rc<RefCell<Option<Rc<AppUi>>>> = Rc::new(RefCell::new(None));
@@ -126,6 +128,7 @@ pub fn run(args: Vec<String>) -> i32 {
     }
     if failed.get() { 1 } else { code }
 }
+// LCOV_EXCL_STOP
 
 struct AppUi {
     application: adw::Application,
@@ -202,12 +205,12 @@ impl AppUi {
             }
             let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
             let header = adw::HeaderBar::new();
-            let title = adw::WindowTitle::new("OpenWave", "Disconnected");
+            let title = adw::WindowTitle::new("OpenWave", tr("Disconnected"));
             header.set_title_widget(Some(&title));
             let warning = gtk::MenuButton::builder()
                 .icon_name("dialog-warning-symbolic")
                 .visible(false)
-                .tooltip_text("Connection, service and routing status")
+                .tooltip_text(tr("Connection, service and routing status"))
                 .build();
             let warning_text = gtk::Label::builder()
                 .xalign(0.0)
@@ -223,24 +226,24 @@ impl AppUi {
             popover.set_child(Some(&warning_text));
             warning.set_popover(Some(&popover));
             header.pack_start(&warning);
-            let scene_button = gtk::MenuButton::builder().label("Scenes").build();
+            let scene_button = gtk::MenuButton::builder().label(tr("Scenes")).build();
             header.pack_start(&scene_button);
             let menu_button = gtk::MenuButton::builder()
                 .icon_name("open-menu-symbolic")
                 .menu_model(&application_menu())
-                .tooltip_text("Application menu")
+                .tooltip_text(tr("Application menu"))
                 .build();
             header.pack_end(&menu_button);
             let reconnect = gtk::Button::builder()
                 .icon_name("view-refresh-symbolic")
-                .tooltip_text("Reconnect")
+                .tooltip_text(tr("Reconnect"))
                 .build();
             let send = submit.clone();
             reconnect.connect_clicked(move |_| send(AppCommand::Reconnect));
             header.pack_end(&reconnect);
             let toggle = gtk::ToggleButton::builder()
                 .icon_name("sidebar-show-symbolic")
-                .tooltip_text("Toggle device panel")
+                .tooltip_text(tr("Toggle device panel"))
                 .build();
             header.pack_end(&toggle);
             content.append(&header);
@@ -577,7 +580,7 @@ impl AppUi {
     }
     fn submit_command(self: &Rc<Self>, command: AppCommand) {
         if let Err(error) = self.handle.submit(command) {
-            self.error("Operation was not accepted", &error.to_string());
+            self.error(tr("Operation was not accepted"), &error.to_string());
         }
     }
     fn save_geometry(&self) {
@@ -615,12 +618,12 @@ impl AppUi {
         }
         self.save_geometry();
         match self.handle.submit(AppCommand::Shutdown) {
-            Ok(_) => {
-                self.set_status("Stopping OpenWave; waiting for owned device and audio workers…")
-            }
+            Ok(_) => self.set_status(tr(
+                "Stopping OpenWave; waiting for owned device and audio workers…",
+            )),
             Err(error) => {
                 self.shutdown_requested.set(false);
-                self.error("Cannot stop OpenWave", &error.to_string());
+                self.error(tr("Cannot stop OpenWave"), &error.to_string());
             }
         }
     }
@@ -753,29 +756,37 @@ impl AppUi {
                         CommandOutcome::Rejected(error) => {
                             if !self.handle.snapshot().scene_pending
                                 && self.status.text()
-                                    == "Applying scene; waiting for all device operations…"
+                                    == tr("Applying scene; waiting for all device operations…")
                             {
-                                self.set_status("Scene could not be completed.");
+                                self.set_status(tr("Scene could not be completed."));
                             }
-                            self.error("Operation could not be completed", &error.to_string());
+                            self.error(tr("Operation could not be completed"), &error.to_string());
                         }
                         CommandOutcome::SceneFinished {
                             skipped, failed, ..
                         } => {
                             if skipped.is_empty() && failed.is_empty() {
-                                self.set_status("Scene applied.");
+                                self.set_status(tr("Scene applied."));
                             } else {
-                                self.set_status("Scene finished with skipped or failed targets.");
+                                self.set_status(tr(
+                                    "Scene finished with skipped or failed targets.",
+                                ));
                                 let mut details = String::new();
-                                for (label, issues) in [("Skipped", skipped), ("Failed", failed)] {
+                                for (label, issues) in
+                                    [(tr("Skipped"), skipped), (tr("Failed"), failed)]
+                                {
                                     for issue in issues {
-                                        details.push_str(&format!(
-                                            "{label} — {}: {}\n",
-                                            issue.target, issue.message
+                                        details.push_str(&trf(
+                                            "{outcome} — {target}: {message}\n",
+                                            &[
+                                                ("outcome", &label),
+                                                ("target", &issue.target),
+                                                ("message", &issue.message),
+                                            ],
                                         ));
                                     }
                                 }
-                                self.error("Scene partially applied", details.trim());
+                                self.error(tr("Scene partially applied"), details.trim());
                             }
                         }
                         CommandOutcome::Applied { .. } | CommandOutcome::Cancelled => {}
@@ -811,7 +822,7 @@ impl AppUi {
                         if let Some(dialog) = self.setup_dialog.borrow_mut().take() {
                             dialog.close();
                         }
-                        self.error("OpenWave could not start", &error.to_string());
+                        self.error(tr("OpenWave could not start"), &error.to_string());
                         return;
                     }
                     if let Some(registry) = self.registry.borrow().as_ref() {
@@ -827,7 +838,7 @@ impl AppUi {
                     {
                         dialog.failed(&error.to_string());
                     } else {
-                        self.error("Shutdown incomplete", &format!("{error}\n\nMutations remain frozen. Move any stream named above to a non-OpenWave output, then close the window again to retry stopping owned workers."));
+                        self.error(tr("Shutdown incomplete"), &trf("{error}\n\nMutations remain frozen. Move any stream named above to a non-OpenWave output, then close the window again to retry stopping owned workers.", &[("error", &error)]));
                     }
                 }
             },
@@ -857,7 +868,7 @@ impl AppUi {
             self.render_calibration(snapshot.calibration.as_ref());
         }
         if snapshot.scene_pending {
-            self.set_status("Applying scene; waiting for all device operations…");
+            self.set_status(tr("Applying scene; waiting for all device operations…"));
         }
         if !self.render_pending.replace(true) {
             let weak = Rc::downgrade(self);
@@ -908,12 +919,15 @@ impl AppUi {
             .map(|unit| {
                 let name = unit.id.profile.profile().display_name;
                 if snapshot.units.len() > 1 {
-                    format!("{name} · {} connected devices", snapshot.units.len())
+                    trf(
+                        "{device} · {count} connected devices",
+                        &[("device", &name), ("count", &snapshot.units.len())],
+                    )
                 } else {
-                    format!("{name} · Connected")
+                    trf("{device} · Connected", &[("device", &name)])
                 }
             })
-            .unwrap_or_else(|| "Disconnected".to_string());
+            .unwrap_or_else(|| tr("Disconnected").to_string());
         if self.title.subtitle() != subtitle {
             self.title.set_subtitle(&subtitle);
         }
@@ -951,9 +965,9 @@ impl AppUi {
                 menu.append_section(None, &recall);
             }
             let manage = gio::Menu::new();
-            manage.append(Some("Save current as…"), Some("win.save-scene-as"));
+            manage.append(Some(tr("Save current as…")), Some("win.save-scene-as"));
             if delete.n_items() > 0 {
-                manage.append_submenu(Some("Delete scene"), &delete);
+                manage.append_submenu(Some(tr("Delete scene")), &delete);
             }
             menu.append_section(None, &manage);
             self.scene_button.set_menu_model(Some(&menu));
@@ -1004,9 +1018,9 @@ impl AppUi {
         dialog.add_response(
             "cancel",
             if matches!(phase, SetupPhase::Failed(_)) {
-                "Close"
+                tr("Close")
             } else {
-                "Cancel"
+                tr("Cancel")
             },
         );
         dialog.set_close_response("cancel");
@@ -1014,16 +1028,16 @@ impl AppUi {
             phase,
             SetupPhase::Checking | SetupPhase::Running | SetupPhase::Starting
         ) {
-            dialog.add_response("uninstall", "Uninstall OpenWave…");
+            dialog.add_response("uninstall", tr("Uninstall OpenWave…"));
         }
         match phase {
             SetupPhase::Required | SetupPhase::UsbUpdate | SetupPhase::Failed(_) => {
                 dialog.add_response(
                     "setup",
                     match phase {
-                        SetupPhase::Required => "Set Up",
-                        SetupPhase::UsbUpdate => "Update",
-                        _ => "Retry Setup",
+                        SetupPhase::Required => tr("Set Up"),
+                        SetupPhase::UsbUpdate => tr("Update"),
+                        _ => tr("Retry Setup"),
                     },
                 );
                 dialog.set_response_appearance("setup", adw::ResponseAppearance::Suggested);
@@ -1033,9 +1047,9 @@ impl AppUi {
                 dialog.add_response(
                     "continue",
                     if matches!(phase, SetupPhase::ActivationFailed(_)) {
-                        "Retry"
+                        tr("Retry")
                     } else {
-                        "Continue"
+                        tr("Continue")
                     },
                 );
                 dialog.set_response_appearance("continue", adw::ResponseAppearance::Suggested);
@@ -1090,12 +1104,12 @@ impl AppUi {
             return;
         }
         let (heading, body) = match &calibration.phase {
-            CalibrationPhase::NoiseReady => ("Measure room noise", "Stay quiet for three seconds after pressing Record. Only the raw microphone is measured. Current effects and hardware gain stay unchanged; proposed settings require explicit confirmation.".to_string()),
-            CalibrationPhase::RecordingNoise => ("Recording room noise", "Please stay quiet.".to_string()),
-            CalibrationPhase::SpeechReady => ("Measure speech", "Speak normally for five seconds after pressing Record.".to_string()),
-            CalibrationPhase::RecordingSpeech => ("Recording speech", "Speak normally.".to_string()),
-            CalibrationPhase::Review { proposal, summary } => ("Review calibration", format!("{summary}\n\nGate: {:.1} dB\nCompressor: {:.1} dB, {:.1}:1\nLow cut: {} Hz\nHigh shelf: {:+.0} dB{}", proposal.gate_thresh, proposal.comp_thresh, proposal.comp_ratio, proposal.lowcut, proposal.eq_high, if proposal.mono { "\nMono: enabled" } else { "" })),
-            CalibrationPhase::Expired(message) => ("Calibration expired", format!("{message}\n\nNo proposed settings were applied. Repeat the measurements with the current input.")),
+            CalibrationPhase::NoiseReady => (tr("Measure room noise"), tr("Stay quiet for three seconds after pressing Record. Only the raw microphone is measured. Current effects and hardware gain stay unchanged; proposed settings require explicit confirmation.").to_string()),
+            CalibrationPhase::RecordingNoise => (tr("Recording room noise"), tr("Please stay quiet.").to_string()),
+            CalibrationPhase::SpeechReady => (tr("Measure speech"), tr("Speak normally for five seconds after pressing Record.").to_string()),
+            CalibrationPhase::RecordingSpeech => (tr("Recording speech"), tr("Speak normally.").to_string()),
+            CalibrationPhase::Review { proposal, summary } => (tr("Review calibration"), trf("{summary}\n\nGate: {gate} dB\nCompressor: {comp} dB, {ratio}:1\nLow cut: {lowcut} Hz\nHigh shelf: {high} dB{mono}", &[("summary", &summary), ("gate", &format!("{:.1}", proposal.gate_thresh)), ("comp", &format!("{:.1}", proposal.comp_thresh)), ("ratio", &format!("{:.1}", proposal.comp_ratio)), ("lowcut", &proposal.lowcut), ("high", &format!("{:+.0}", proposal.eq_high)), ("mono", &if proposal.mono { format!("\n{}", tr("Mono: enabled")) } else { String::new() })])),
+            CalibrationPhase::Expired(message) => (tr("Calibration expired"), trf("{message}\n\nNo proposed settings were applied. Repeat the measurements with the current input.", &[("message", &message)])),
         };
         let dialog = adw::AlertDialog::builder()
             .heading(heading)
@@ -1104,20 +1118,20 @@ impl AppUi {
         dialog.add_response(
             "cancel",
             if matches!(calibration.phase, CalibrationPhase::Review { .. }) {
-                "Keep current settings"
+                tr("Keep current settings")
             } else {
-                "Cancel"
+                tr("Cancel")
             },
         );
         dialog.set_close_response("cancel");
         dialog.set_default_response(Some("cancel"));
         match calibration.phase {
             CalibrationPhase::NoiseReady | CalibrationPhase::SpeechReady => {
-                dialog.add_response("record", "Record");
+                dialog.add_response("record", tr("Record"));
                 dialog.set_response_appearance("record", adw::ResponseAppearance::Suggested);
             }
             CalibrationPhase::Review { .. } => {
-                dialog.add_response("apply", "Apply");
+                dialog.add_response("apply", tr("Apply"));
                 dialog.set_response_appearance("apply", adw::ResponseAppearance::Suggested);
             }
             CalibrationPhase::RecordingNoise | CalibrationPhase::RecordingSpeech => {
@@ -1161,23 +1175,23 @@ impl AppUi {
 
 fn application_menu() -> gio::Menu {
     let menu = gio::Menu::new();
-    menu.append(Some("Settings"), Some("win.settings"));
-    menu.append(Some("Reload interface"), Some("win.reload-interface"));
-    menu.append(Some("Uninstall OpenWave…"), Some("app.uninstall"));
+    menu.append(Some(tr("Settings")), Some("win.settings"));
+    menu.append(Some(tr("Reload interface")), Some("win.reload-interface"));
+    menu.append(Some(tr("Uninstall OpenWave…")), Some("app.uninstall"));
     menu
 }
 
 /// Setup dialog heading and body; `None` once OpenWave is ready.
 fn setup_text(phase: &SetupPhase) -> Option<(&'static str, String)> {
     Some(match phase {
-        SetupPhase::Checking => ("Checking OpenWave setup", "Inspecting USB permissions, audio configuration and the capture service. No device controls are opened during setup inspection.".to_string()),
-        SetupPhase::Required => ("First-Time Setup", "OpenWave needs to configure USB permissions and install the audio service.\n\nYou may be prompted for your password.".to_string()),
-        SetupPhase::UsbUpdate => ("Update USB Permissions", "This version of OpenWave supports more devices, so the USB permission rule installed by an earlier version needs to be refreshed. Your existing setup is kept.\n\nYou will be prompted for your password once.".to_string()),
-        SetupPhase::Running => ("Setting Up OpenWave", "Configuring USB permissions, user audio rules, mixes and the capture service. This window remains responsive.".to_string()),
-        SetupPhase::Replug(message) => ("Setup Complete", format!("{message}\n\nPlease replug your Elgato Wave device, then click Continue.")),
-        SetupPhase::Failed(message) => ("Setup Failed", message.clone()),
-        SetupPhase::Starting => ("Starting OpenWave", "Opening the device and audio workers. No host setup changes are made.".to_string()),
-        SetupPhase::ActivationFailed(message) => ("OpenWave could not start", format!("{message}\n\nResolve the problem, then retry starting OpenWave.")),
+        SetupPhase::Checking => (tr("Checking OpenWave setup"), tr("Inspecting USB permissions, audio configuration and the capture service. No device controls are opened during setup inspection.").to_string()),
+        SetupPhase::Required => (tr("First-Time Setup"), tr("OpenWave needs to configure USB permissions and install the audio service.\n\nYou may be prompted for your password.").to_string()),
+        SetupPhase::UsbUpdate => (tr("Update USB Permissions"), tr("This version of OpenWave supports more devices, so the USB permission rule installed by an earlier version needs to be refreshed. Your existing setup is kept.\n\nYou will be prompted for your password once.").to_string()),
+        SetupPhase::Running => (tr("Setting Up OpenWave"), tr("Configuring USB permissions, user audio rules, mixes and the capture service. This window remains responsive.").to_string()),
+        SetupPhase::Replug(message) => (tr("Setup Complete"), trf("{message}\n\nPlease replug your Elgato Wave device, then click Continue.", &[("message", &message)])),
+        SetupPhase::Failed(message) => (tr("Setup Failed"), message.clone()),
+        SetupPhase::Starting => (tr("Starting OpenWave"), tr("Opening the device and audio workers. No host setup changes are made.").to_string()),
+        SetupPhase::ActivationFailed(message) => (tr("OpenWave could not start"), trf("{message}\n\nResolve the problem, then retry starting OpenWave.", &[("message", &message)])),
         SetupPhase::Ready => return None,
     })
 }
@@ -1186,6 +1200,7 @@ fn setup_text(phase: &SetupPhase) -> Option<(&'static str, String)> {
 mod tests {
     use super::*;
     use crate::ui::test_support::{Rig, descendants};
+    use openwave_core::effects::FxSettings;
     use std::time::Instant;
 
     fn fixture() -> (Rig, Rc<AppUi>) {
@@ -1237,13 +1252,253 @@ mod tests {
     }
 
     #[test]
+    fn every_setup_phase_has_its_own_heading() {
+        for (phase, heading) in [
+            (SetupPhase::Checking, tr("Checking OpenWave setup")),
+            (SetupPhase::Running, tr("Setting Up OpenWave")),
+            (SetupPhase::Replug("ok".into()), tr("Setup Complete")),
+            (SetupPhase::Failed("no".into()), tr("Setup Failed")),
+            (SetupPhase::Starting, tr("Starting OpenWave")),
+            (
+                SetupPhase::ActivationFailed("no".into()),
+                tr("OpenWave could not start"),
+            ),
+        ] {
+            let (text, body) = setup_text(&phase).unwrap();
+            assert_eq!(text, heading, "{phase:?}");
+            assert!(!body.is_empty());
+        }
+    }
+
+    /// The heading and body of the alert a step opened on top of the earlier
+    /// ones; libadwaita 1.5 keeps a closed dialog listed as visible, so tests
+    /// never wait for one to close.
+    fn alert(ui: &AppUi, shown: &mut Option<adw::Dialog>) -> (String, String) {
+        while glib::MainContext::default().iteration(false) {}
+        let top = ui.window.visible_dialog();
+        assert!(top.is_some() && top != *shown, "no new alert");
+        *shown = top.clone();
+        let dialog = top.unwrap().downcast::<adw::AlertDialog>().unwrap();
+        (
+            dialog.heading().unwrap_or_default().to_string(),
+            dialog.body().to_string(),
+        )
+    }
+
+    #[test]
+    #[ignore = "requires the isolated installed GTK test runner"]
+    fn dialogs_and_reports_name_every_outcome() {
+        let (rig, ui) = fixture();
+        ui.activate();
+        until(&rig, &ui, || !ui.render_pending.get());
+        let id = CommandId(u64::MAX);
+        let mut shown = None;
+
+        // Setup dialogs offer the action that fits the phase.
+        for (phase, response, label) in [
+            (SetupPhase::Required, "setup", tr("Set Up")),
+            (SetupPhase::UsbUpdate, "setup", tr("Update")),
+            (SetupPhase::Failed("no".into()), "setup", tr("Retry Setup")),
+            (SetupPhase::Replug("ok".into()), "continue", tr("Continue")),
+            (
+                SetupPhase::ActivationFailed("no".into()),
+                "continue",
+                tr("Retry"),
+            ),
+        ] {
+            ui.render_setup(&phase);
+            let dialog = ui.setup_dialog.borrow().clone().expect("setup dialog");
+            assert_eq!(dialog.response_label(response), label, "{phase:?}");
+            let close = if matches!(phase, SetupPhase::Failed(_)) {
+                tr("Close")
+            } else {
+                tr("Cancel")
+            };
+            assert_eq!(dialog.response_label("cancel"), close);
+        }
+        ui.render_setup(&SetupPhase::Ready);
+
+        // Calibration explains each step and offers its action.
+        let token = CalibrationToken {
+            session: 1,
+            source: SourceId::new("mic").unwrap(),
+            node_name: "alsa_input.mic".into(),
+            identity: NodeIdentity {
+                server_cookie: 1,
+                object_serial: "5".into(),
+            },
+            channels: 1,
+        };
+        let proposal = FxSettings {
+            mono: true,
+            ..FxSettings::default()
+        };
+        for (phase, heading, action) in [
+            (
+                CalibrationPhase::NoiseReady,
+                tr("Measure room noise"),
+                Some("record"),
+            ),
+            (
+                CalibrationPhase::RecordingNoise,
+                tr("Recording room noise"),
+                None,
+            ),
+            (
+                CalibrationPhase::SpeechReady,
+                tr("Measure speech"),
+                Some("record"),
+            ),
+            (
+                CalibrationPhase::RecordingSpeech,
+                tr("Recording speech"),
+                None,
+            ),
+            (
+                CalibrationPhase::Review {
+                    proposal: proposal.clone(),
+                    summary: "quiet room".into(),
+                },
+                tr("Review calibration"),
+                Some("apply"),
+            ),
+            (
+                CalibrationPhase::Expired("late".into()),
+                tr("Calibration expired"),
+                None,
+            ),
+        ] {
+            let review = matches!(phase, CalibrationPhase::Review { .. });
+            ui.render_calibration(Some(&CalibrationSnapshot {
+                token: token.clone(),
+                phase,
+            }));
+            let dialog = ui
+                .calibration_dialog
+                .borrow()
+                .clone()
+                .expect("calibration dialog");
+            assert_eq!(dialog.heading().as_deref(), Some(heading));
+            if let Some(action) = action {
+                assert!(dialog.has_response(action), "{heading}");
+            }
+            if review {
+                assert!(dialog.body().contains(tr("Mono: enabled")));
+                assert_eq!(dialog.response_label("cancel"), tr("Keep current settings"));
+            }
+        }
+        ui.render_calibration(None);
+
+        // Command results become status lines and error reports.
+        ui.set_status(tr("Applying scene; waiting for all device operations…"));
+        ui.event(RuntimeEvent::CommandFinished {
+            id,
+            result: CommandOutcome::Rejected(OperationError::unavailable("gone")),
+        });
+        assert_eq!(ui.status.text(), tr("Scene could not be completed."));
+        assert_eq!(
+            alert(&ui, &mut shown).0,
+            tr("Operation could not be completed")
+        );
+        ui.event(RuntimeEvent::CommandFinished {
+            id,
+            result: CommandOutcome::SceneFinished {
+                revision: 1,
+                skipped: vec![],
+                failed: vec![],
+            },
+        });
+        assert_eq!(ui.status.text(), tr("Scene applied."));
+        let issue = |target: &str| OperationIssue {
+            target: target.into(),
+            message: "offline".into(),
+        };
+        ui.event(RuntimeEvent::CommandFinished {
+            id,
+            result: CommandOutcome::SceneFinished {
+                revision: 1,
+                skipped: vec![issue("Dock")],
+                failed: vec![issue("XLR")],
+            },
+        });
+        assert_eq!(
+            ui.status.text(),
+            tr("Scene finished with skipped or failed targets.")
+        );
+        let (heading, body) = alert(&ui, &mut shown);
+        assert_eq!(heading, tr("Scene partially applied"));
+        assert!(body.contains("Dock") && body.contains("XLR"));
+
+        // The title names the connected devices; scenes fill the scene menu.
+        let mut snapshot = (*rig.snapshot()).clone();
+        let units = vec![
+            crate::ui::test_support::unit("A", 1, -12.0),
+            crate::ui::test_support::unit("B", 2, -12.0),
+        ];
+        snapshot.selected_unit = Some(units[0].id);
+        snapshot.units = Arc::new(units.clone());
+        snapshot.scene_pending = true;
+        let mut desired = (*snapshot.desired).clone();
+        desired.scenes.insert(
+            openwave_core::scenes::SceneId::new("evening").unwrap(),
+            serde_json::from_value(serde_json::json!({"name": "Evening"})).unwrap(),
+        );
+        snapshot.desired = Arc::new(desired);
+        snapshot.revision += 1;
+        ui.refresh(Arc::new(snapshot.clone()));
+        ui.render_widgets();
+        assert_eq!(
+            ui.status.text(),
+            tr("Applying scene; waiting for all device operations…")
+        );
+        assert!(ui.title.subtitle().ends_with(&trf(
+            "{device} · {count} connected devices",
+            &[("device", &""), ("count", &2)]
+        )));
+        let menu = ui.scene_button.menu_model().expect("scene menu");
+        assert!(menu.n_items() >= 2, "recall and manage sections");
+        snapshot.units = Arc::new(units[..1].to_vec());
+        snapshot.revision += 1;
+        ui.refresh(Arc::new(snapshot));
+        ui.render_widgets();
+        assert!(
+            ui.title
+                .subtitle()
+                .ends_with(&trf("{device} · Connected", &[("device", &"")]))
+        );
+
+        // A runtime that stopped behind the window's back refuses with a report.
+        rig.handle().submit(AppCommand::Shutdown).unwrap();
+        rig.handle().wait_stopped().unwrap();
+        ui.request_quit();
+        assert_eq!(alert(&ui, &mut shown).0, tr("Cannot stop OpenWave"));
+        ui.submit_command(AppCommand::Reconnect);
+        assert_eq!(alert(&ui, &mut shown).0, tr("Operation was not accepted"));
+        // A failed stop of a runtime that never started is fatal.
+        ui.event(RuntimeEvent::ShutdownFinished(Err(
+            openwave_runtime::controller::ShutdownError {
+                message: "activation".into(),
+                issues: vec![],
+            },
+        )));
+        assert!(ui.fatal.get());
+        assert_eq!(alert(&ui, &mut shown).0, tr("OpenWave could not start"));
+        ui.window.destroy();
+    }
+
+    #[test]
     fn outdated_usb_rule_is_not_presented_as_first_time_setup() {
         let (heading, body) = setup_text(&SetupPhase::UsbUpdate).unwrap();
-        assert_eq!(heading, "Update USB Permissions");
-        assert!(body.contains("supports more devices"));
+        assert_eq!(heading, tr("Update USB Permissions"));
+        assert_eq!(
+            body,
+            tr(
+                "This version of OpenWave supports more devices, so the USB permission rule installed by an earlier version needs to be refreshed. Your existing setup is kept.\n\nYou will be prompted for your password once."
+            )
+        );
         assert_eq!(
             setup_text(&SetupPhase::Required).unwrap().0,
-            "First-Time Setup"
+            tr("First-Time Setup")
         );
         assert!(setup_text(&SetupPhase::Ready).is_none());
     }

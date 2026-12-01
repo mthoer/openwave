@@ -1,4 +1,7 @@
-use crate::icons::Icons;
+use crate::{
+    i18n::{tr, trf},
+    icons::Icons,
+};
 use glib::{
     Variant,
     variant::{ObjectPath, StaticVariantType, ToVariant},
@@ -165,30 +168,30 @@ impl Presentation {
             };
             let muted = unit.effective_mute();
             let detail = match muted {
-                Some(true) => "Muted",
-                Some(false) => "Live",
-                None => "Status unavailable",
+                Some(true) => tr("Muted"),
+                Some(false) => tr("Live"),
+                None => tr("Status unavailable"),
             };
             (
-                format!("Selected {name}: {detail}"),
-                format!(
-                    "{} {name}",
-                    if muted == Some(true) {
-                        "Unmute"
-                    } else {
-                        "Mute"
-                    }
+                trf(
+                    "Selected {device}: {state}",
+                    &[("device", &name), ("state", &detail)],
                 ),
+                if muted == Some(true) {
+                    trf("Unmute {device}", &[("device", &name)])
+                } else {
+                    trf("Mute {device}", &[("device", &name)])
+                },
                 muted.is_some(),
             )
         } else {
             (
                 if snapshot.units.is_empty() {
-                    "No device connected".into()
+                    tr("No device connected").into()
                 } else {
-                    "No device selected".into()
+                    tr("No device selected").into()
                 },
-                "Mute Mic (no device selected)".into(),
+                tr("Mute Mic (no device selected)").into(),
                 false,
             )
         };
@@ -196,14 +199,13 @@ impl Presentation {
             selected.is_some_and(|unit| unit.effective_mute() == Some(true)),
         ));
         if others > 0 {
-            tooltip.push_str(&format!(
-                "\n{others} other connected {} muted",
-                if others == 1 {
-                    "device is"
-                } else {
-                    "devices are"
-                }
-            ));
+            let count: &[(&str, &dyn std::fmt::Display)] = &[("count", &others)];
+            tooltip.push('\n');
+            tooltip.push_str(&if others == 1 {
+                trf("{count} other connected device is muted", count)
+            } else {
+                trf("{count} other connected devices are muted", count)
+            });
         }
         Self {
             icon,
@@ -656,7 +658,7 @@ impl Inner {
                 0,
                 [("children-display".into(), "submenu".to_variant())].into(),
             ),
-            (1, item("Open OpenWave", true, "openwave")),
+            (1, item(tr("Open OpenWave"), true, "openwave")),
             (
                 2,
                 item(
@@ -673,7 +675,7 @@ impl Inner {
                 ]
                 .into(),
             ),
-            (4, item("Quit", true, "application-exit-symbolic")),
+            (4, item(tr("Quit"), true, "application-exit-symbolic")),
         ]
         .into();
     }
@@ -807,5 +809,96 @@ impl Inner {
                 "Invalid menu arguments",
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::test_support::unit;
+    use openwave_core::model::{Observation, UnitSnapshot};
+    use std::sync::Arc;
+
+    fn snapshot(units: Vec<UnitSnapshot>, selected: Option<usize>) -> AppSnapshot {
+        let selected_unit = selected.map(|index| units[index].id);
+        AppSnapshot {
+            units: Arc::new(units),
+            selected_unit,
+            ..AppSnapshot::default()
+        }
+    }
+    fn muted(serial: &str, address: u8, muted: Option<bool>) -> UnitSnapshot {
+        let mut unit = unit(serial, address, -12.0);
+        match muted {
+            Some(value) => {
+                if let Observation::Known(state) = &mut unit.state {
+                    state.muted = value;
+                }
+            }
+            None => unit.state = Observation::Unknown(OperationError::unavailable("no read")),
+        }
+        unit
+    }
+
+    #[test]
+    fn without_a_selected_unit_the_mute_entry_is_disabled() {
+        let none = Presentation::from_snapshot(&snapshot(vec![], None));
+        assert_eq!(none.tooltip, tr("No device connected"));
+        assert_eq!(none.label, tr("Mute Mic (no device selected)"));
+        assert!(!none.enabled);
+        assert_eq!(none.icon, "openwave-white");
+        let unselected =
+            Presentation::from_snapshot(&snapshot(vec![muted("A", 1, Some(false))], None));
+        assert_eq!(unselected.tooltip, tr("No device selected"));
+    }
+
+    #[test]
+    fn the_selected_unit_names_its_state_and_offers_the_opposite() {
+        let live =
+            Presentation::from_snapshot(&snapshot(vec![muted("A", 1, Some(false))], Some(0)));
+        let name = "Wave XLR (A)";
+        assert_eq!(
+            live.tooltip,
+            trf(
+                "Selected {device}: {state}",
+                &[("device", &name), ("state", &tr("Live"))]
+            )
+        );
+        assert_eq!(live.label, trf("Mute {device}", &[("device", &name)]));
+        assert!(live.enabled);
+
+        let silent =
+            Presentation::from_snapshot(&snapshot(vec![muted("A", 1, Some(true))], Some(0)));
+        assert_eq!(silent.label, trf("Unmute {device}", &[("device", &name)]));
+        assert_eq!(silent.icon, "openwave-red");
+
+        let unknown = Presentation::from_snapshot(&snapshot(vec![muted("", 7, None)], Some(0)));
+        assert!(unknown.tooltip.ends_with(tr("Status unavailable")));
+        assert!(unknown.tooltip.contains("(USB 1:7)"), "{}", unknown.tooltip);
+        assert!(!unknown.enabled, "an unknown mute cannot be toggled");
+    }
+
+    #[test]
+    fn other_muted_units_are_counted_in_the_tooltip() {
+        let one = Presentation::from_snapshot(&snapshot(
+            vec![muted("A", 1, Some(false)), muted("B", 2, Some(true))],
+            Some(0),
+        ));
+        assert!(one.tooltip.ends_with(&trf(
+            "{count} other connected device is muted",
+            &[("count", &1)]
+        )));
+        let two = Presentation::from_snapshot(&snapshot(
+            vec![
+                muted("A", 1, Some(true)),
+                muted("B", 2, Some(true)),
+                muted("C", 3, Some(true)),
+            ],
+            Some(0),
+        ));
+        assert!(two.tooltip.ends_with(&trf(
+            "{count} other connected devices are muted",
+            &[("count", &2)]
+        )));
     }
 }

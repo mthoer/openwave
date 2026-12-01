@@ -16,7 +16,7 @@
   <a href="#how-it-works">How it works</a>
 </p>
 
-> **Fork note:** this fork of [rikkichy/openwave](https://github.com/rikkichy/openwave) adds a channel-strip mixer layout, a USB reset for units that record only digital silence (manual and opt-in automatic), plus Fedora Atomic build tooling. See [Microphone records only silence](docs/troubleshooting.md#microphone-records-only-silence).
+> **Fork note:** this fork of [rikkichy/openwave](https://github.com/rikkichy/openwave) adds a channel-strip mixer layout, a German translation, a USB reset for units that record only digital silence (manual and opt-in automatic), plus Fedora Atomic build tooling. See [Microphone records only silence](docs/troubleshooting.md#microphone-records-only-silence).
 
 OpenWave is an open-source, reverse-engineered alternative to Elgato Wave Link for controlling **Wave XLR**, **XLR Dock**, and **Wave:3** hardware on Linux. Adjust your microphone and headphones from a native desktop app, and route application and capture audio through a PipeWire mixing matrix. OpenWave is an independent project, not an Elgato product.
 
@@ -287,6 +287,19 @@ openwave-diag -o openwave-diagnostics.txt
 From a built checkout, use `./target/debug/openwave-diag -o openwave-diagnostics.txt`. Reports include the native compiler/build target; no interpreter or module-path setup is needed.
 
 Diagnostics do not open USB vendor handles unless `--device` is supplied. `--full` adds private details, **not** USB permission. Close OpenWave before `--device`; review reports before posting to [the issue tracker](https://github.com/rikkichy/openwave/issues). See [diagnostic privacy](docs/troubleshooting.md).
+
+## Translations
+
+The interface follows the desktop language (`LANGUAGE`, `LC_MESSAGES`, `LANG`) and falls back to English. German is included.
+
+Messages live in [`po/`](po): `openwave.pot` is the template and `<language>.po` the translations, in standard gettext format for Poedit and similar tools. They are compiled into the binary at build time, so there are no locale files to install.
+
+- In code, mark interface text with `tr("…")`, text with values with `trf("… {name} …", &[("name", &value)])`, and text in constants with `n_("…")` (translated with `tr` where shown).
+- After changing messages, run `scripts/i18n-extract.py --update`: it refreshes the template and every catalog, keeping existing translations.
+- To add a language, create an empty `po/<language>.po` (for example `fr.po`) and run the update.
+- CI runs `scripts/i18n-extract.py --check`: the template must be current and every catalog complete, with the same `{placeholders}` as the English message.
+
+Mix names and subtitles are your saved configuration, so default mixes keep the names they were created with.
 
 ## Architecture
 

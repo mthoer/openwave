@@ -1,4 +1,5 @@
 //! Inspection is read-only; only the explicit destructive button admits removal.
+use crate::i18n::{tr, trf};
 use adw::prelude::*;
 use openwave_runtime::{
     paths::RuntimePaths,
@@ -37,7 +38,7 @@ impl UninstallDialog {
         workers: Rc<RefCell<Vec<JoinHandle<()>>>>,
     ) -> Rc<Self> {
         let window = adw::Window::builder()
-            .title("Uninstall OpenWave")
+            .title(tr("Uninstall OpenWave"))
             .transient_for(parent)
             .modal(true)
             .default_width(620)
@@ -55,7 +56,7 @@ impl UninstallDialog {
             .margin_end(18)
             .build();
         let heading = gtk::Label::builder()
-            .label("Inspecting installation…")
+            .label(tr("Inspecting installation…"))
             .xalign(0.0)
             .build();
         heading.add_css_class("title-2");
@@ -72,7 +73,7 @@ impl UninstallDialog {
             .child(&details)
             .build();
         content.append(&scroll);
-        let settings = gtk::CheckButton::with_label("Delete settings and saved scenes");
+        let settings = gtk::CheckButton::with_label(tr("Delete settings and saved scenes"));
         settings.set_sensitive(false);
         content.append(&settings);
         let status = gtk::Label::builder().xalign(0.0).wrap(true).build();
@@ -81,8 +82,8 @@ impl UninstallDialog {
             .spacing(12)
             .halign(gtk::Align::End)
             .build();
-        let cancel = gtk::Button::with_label("Cancel");
-        let accept = gtk::Button::with_label("Uninstall");
+        let cancel = gtk::Button::with_label(tr("Cancel"));
+        let accept = gtk::Button::with_label(tr("Uninstall"));
         accept.add_css_class("destructive-action");
         accept.set_sensitive(false);
         buttons.append(&cancel);
@@ -143,10 +144,10 @@ impl UninstallDialog {
             dialog.accept.set_sensitive(false);
             dialog.cancel.set_sensitive(false);
             dialog.settings.set_sensitive(false);
-            dialog.heading.set_label("Stopping OpenWave…");
-            dialog.status.set_label(
+            dialog.heading.set_label(tr("Stopping OpenWave…"));
+            dialog.status.set_label(tr(
                 "Waiting for device and audio workers. This window will remain responsive.",
-            );
+            ));
             match confirm(plan, dialog.delete_settings.get()) {
                 Ok(()) => dialog.confirmed.set(true),
                 Err(error) => dialog.failed(&error),
@@ -165,38 +166,9 @@ impl UninstallDialog {
         }
         let weak = Rc::downgrade(&dialog);
         glib::MainContext::default().spawn_local(async move {
-            let result = receiver.recv().await;
-            let Some(dialog) = weak.upgrade() else {
-                return;
-            };
-            if dialog.closed.get() {
-                return;
-            }
-            match result {
-                Ok((plan, description)) => {
-                    dialog.heading.set_label(if plan.remove_application() {
-                        "Uninstall OpenWave?"
-                    } else {
-                        "Prepare OpenWave removal?"
-                    });
-                    dialog.accept.set_label(if plan.remove_application() {
-                        "Uninstall"
-                    } else {
-                        "Prepare removal"
-                    });
-                    dialog.details.set_label(&description);
-                    dialog.accept.set_sensitive(plan.can_execute());
-                    dialog.settings.set_sensitive(plan.can_execute());
-                    dialog.status.set_label(if plan.can_execute() {
-                        "Settings and saved scenes are preserved unless selected above."
-                    } else {
-                        "Removal is blocked. Follow the guidance above."
-                    });
-                    *dialog.plan.borrow_mut() = Some(Arc::new(plan));
-                }
-                Err(error) => dialog.inspection_failed(&format!(
-                    "Installation inspection did not complete: {error}"
-                )),
+            let result = receiver.recv().await.map_err(|error| error.to_string());
+            if let Some(dialog) = weak.upgrade() {
+                dialog.receive(result);
             }
         });
         dialog.window.present();
@@ -213,24 +185,58 @@ impl UninstallDialog {
     pub fn is_busy(&self) -> bool {
         self.busy.get()
     }
+    /// Shows the inspected plan, unless the window was closed meanwhile.
+    fn receive(&self, result: std::result::Result<(UninstallPlan, String), String>) {
+        if self.closed.get() {
+            return;
+        }
+        match result {
+            Ok((plan, description)) => {
+                self.heading.set_label(if plan.remove_application() {
+                    tr("Uninstall OpenWave?")
+                } else {
+                    tr("Prepare OpenWave removal?")
+                });
+                self.accept.set_label(if plan.remove_application() {
+                    tr("Uninstall")
+                } else {
+                    tr("Prepare removal")
+                });
+                self.details.set_label(&description);
+                self.accept.set_sensitive(plan.can_execute());
+                self.settings.set_sensitive(plan.can_execute());
+                self.status.set_label(if plan.can_execute() {
+                    tr("Settings and saved scenes are preserved unless selected above.")
+                } else {
+                    tr("Removal is blocked. Follow the guidance above.")
+                });
+                *self.plan.borrow_mut() = Some(Arc::new(plan));
+            }
+            Err(error) => self.inspection_failed(&trf(
+                "Installation inspection did not complete: {error}",
+                &[("error", &error)],
+            )),
+        }
+    }
     fn inspection_failed(&self, message: &str) {
-        self.heading.set_label("Cannot inspect this installation");
+        self.heading
+            .set_label(tr("Cannot inspect this installation"));
         self.details.set_label(message);
         self.settings.set_sensitive(false);
         self.accept.set_sensitive(false);
-        self.cancel.set_label("Close");
+        self.cancel.set_label(tr("Close"));
     }
     pub fn failed(&self, message: &str) {
         self.busy.set(false);
-        self.heading.set_label("Removal did not complete");
+        self.heading.set_label(tr("Removal did not complete"));
         self.details.set_label(message);
-        self.status.set_label("Routing may be stopped. Retry the remaining steps, or close OpenWave. Restart OpenWave to resume normal operation if it is still installed.");
-        self.accept.set_label("Retry");
+        self.status.set_label(tr("Routing may be stopped. Retry the remaining steps, or close OpenWave. Restart OpenWave to resume normal operation if it is still installed."));
+        self.accept.set_label(tr("Retry"));
         self.accept.set_sensitive(true);
         self.cancel.set_label(if self.confirmed.get() {
-            "Close OpenWave"
+            tr("Close OpenWave")
         } else {
-            "Cancel"
+            tr("Cancel")
         });
         self.cancel.set_sensitive(true);
         self.cancel.grab_focus();
@@ -242,34 +248,179 @@ impl UninstallDialog {
             details.push_str(&result.guidance);
         }
         if !result.success {
-            self.failed(&format!(
-                "{}\n\nAlready completed:\n{}",
-                result
-                    .error
-                    .as_deref()
-                    .unwrap_or("Some removal steps did not complete."),
-                details
+            let error = result
+                .error
+                .as_deref()
+                .unwrap_or(tr("Some removal steps did not complete."));
+            self.failed(&trf(
+                "{error}\n\nAlready completed:\n{details}",
+                &[("error", &error), ("details", &details)],
             ));
             return;
         }
         self.busy.set(false);
         self.heading.set_label(if result.app_removed {
-            "OpenWave uninstalled"
+            tr("OpenWave uninstalled")
         } else {
-            "Removal preparation complete"
+            tr("Removal preparation complete")
         });
         if !result.app_removed {
-            details.push_str("\n\nThe application has not been removed.");
+            details.push_str(&format!(
+                "\n\n{}",
+                tr("The application has not been removed.")
+            ));
         }
         self.details.set_label(details.trim());
         self.status.set_label(if self.delete_settings.get() {
-            "Settings deletion was requested."
+            tr("Settings deletion was requested.")
         } else {
-            "Your settings and saved scenes were preserved."
+            tr("Your settings and saved scenes were preserved.")
         });
         self.accept.set_visible(false);
-        self.cancel.set_label("Close OpenWave");
+        self.cancel.set_label(tr("Close OpenWave"));
         self.cancel.set_sensitive(true);
         self.cancel.grab_focus();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::test_support::Rig;
+    use openwave_runtime::installation::InstallMethod;
+
+    fn settle() {
+        while glib::MainContext::default().iteration(false) {}
+    }
+    fn plan(paths: &RuntimePaths, method: InstallMethod, blocked: bool) -> UninstallPlan {
+        let mut plan = uninstall::inspect(paths);
+        plan.installation.method = method;
+        plan.blockers = if blocked { vec!["held".into()] } else { vec![] };
+        plan
+    }
+
+    #[test]
+    #[ignore = "requires the isolated installed GTK test runner"]
+    fn every_removal_outcome_is_explained() {
+        crate::ui::test_support::init_gtk();
+        let rig = Rig::new(serde_json::json!({}), vec![]);
+        let parent = adw::Window::new();
+        let confirmations = Rc::new(Cell::new(0));
+        let seen = confirmations.clone();
+        let refuse = Rc::new(Cell::new(true));
+        let refusing = refuse.clone();
+        let confirm: Confirm = Rc::new(move |_, _| {
+            seen.set(seen.get() + 1);
+            if refusing.get() {
+                Err("busy".into())
+            } else {
+                Ok(())
+            }
+        });
+        let dialog = UninstallDialog::new(
+            parent.upcast_ref(),
+            rig.paths(),
+            confirm,
+            Rc::new(|_| {}),
+            Rc::default(),
+        );
+        settle();
+        let paths = rig.paths();
+
+        dialog.receive(Ok((
+            plan(&paths, InstallMethod::Manual, false),
+            "steps".into(),
+        )));
+        assert_eq!(dialog.heading.label(), tr("Uninstall OpenWave?"));
+        assert_eq!(dialog.accept.label().as_deref(), Some(tr("Uninstall")));
+        assert_eq!(
+            dialog.status.label(),
+            tr("Settings and saved scenes are preserved unless selected above.")
+        );
+        dialog.receive(Ok((plan(&paths, InstallMethod::Rpm, true), "held".into())));
+        assert_eq!(dialog.heading.label(), tr("Prepare OpenWave removal?"));
+        assert_eq!(
+            dialog.accept.label().as_deref(),
+            Some(tr("Prepare removal"))
+        );
+        assert_eq!(
+            dialog.status.label(),
+            tr("Removal is blocked. Follow the guidance above.")
+        );
+        dialog.receive(Err("worker gone".into()));
+        assert_eq!(
+            dialog.heading.label(),
+            tr("Cannot inspect this installation")
+        );
+        assert!(dialog.details.label().contains("worker gone"));
+
+        // Accepting stops the app; a refusal is reported and can be retried.
+        dialog.receive(Ok((
+            plan(&paths, InstallMethod::Manual, false),
+            "steps".into(),
+        )));
+        dialog.accept.emit_clicked();
+        assert_eq!(confirmations.get(), 1);
+        assert_eq!(dialog.heading.label(), tr("Removal did not complete"));
+        assert_eq!(dialog.cancel.label().as_deref(), Some(tr("Cancel")));
+        refuse.set(false);
+        dialog.accept.emit_clicked();
+        assert!(dialog.is_busy());
+        assert_eq!(dialog.heading.label(), tr("Stopping OpenWave…"));
+
+        dialog.completed(&UninstallResult {
+            success: false,
+            removed: vec!["receipt".into()],
+            error: None,
+            guidance: "hint".into(),
+            app_removed: false,
+        });
+        assert!(
+            dialog
+                .details
+                .label()
+                .starts_with(tr("Some removal steps did not complete."))
+        );
+        assert_eq!(dialog.cancel.label().as_deref(), Some(tr("Close OpenWave")));
+        for (app_removed, delete, heading, status) in [
+            (
+                true,
+                false,
+                tr("OpenWave uninstalled"),
+                tr("Your settings and saved scenes were preserved."),
+            ),
+            (
+                false,
+                true,
+                tr("Removal preparation complete"),
+                tr("Settings deletion was requested."),
+            ),
+        ] {
+            dialog.delete_settings.set(delete);
+            dialog.completed(&UninstallResult {
+                success: true,
+                removed: vec!["receipt".into()],
+                error: None,
+                guidance: String::new(),
+                app_removed,
+            });
+            assert_eq!(dialog.heading.label(), heading);
+            assert_eq!(dialog.status.label(), status);
+            assert_eq!(
+                dialog
+                    .details
+                    .label()
+                    .contains(tr("The application has not been removed.")),
+                !app_removed
+            );
+        }
+        dialog.closed.set(true);
+        dialog.receive(Err("late".into()));
+        assert!(
+            !dialog.details.label().contains("late"),
+            "a closed dialog ignores results"
+        );
+        dialog.window.destroy();
+        parent.destroy();
     }
 }

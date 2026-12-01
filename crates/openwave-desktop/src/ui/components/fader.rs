@@ -1,4 +1,5 @@
 use super::scale::SnapshotScale;
+use crate::i18n::tr;
 use gtk::prelude::*;
 use std::{cell::Cell, rc::Rc};
 
@@ -168,7 +169,7 @@ fn mute_feedback(widget: &gtk::Box, mute: &gtk::ToggleButton, capture: bool) {
     } else {
         "audio-volume-high-symbolic"
     });
-    mute.set_tooltip_text(Some(if muted { "Unmute" } else { "Mute" }));
+    mute.set_tooltip_text(Some(if muted { tr("Unmute") } else { tr("Mute") }));
     if muted {
         widget.add_css_class("openwave-muted");
     } else {
