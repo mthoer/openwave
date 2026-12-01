@@ -17,6 +17,8 @@ __pycache__/
 /result
 /result-*
 /compile_commands.json
+# Coverage data written by instrumented child processes.
+*.profraw
 
 # Machine-specific settings for scripts/atomic-dev.sh; see .env.example.
 /.env.local
