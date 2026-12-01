@@ -27,7 +27,7 @@ async-channel = "=2.5.0"
 thiserror = "=2.0.20"
 uuid = { version = "=1.26.0", features = ["v4"] }
 sha2 = "=0.11.0"
-rustix = { version = "=1.1.4", features = ["fs", "process", "event", "thread"] }
+rustix = { version = "=1.1.6", features = ["fs", "process", "event", "thread"] }
 tempfile = "=3.27.0"
 log = "=0.4.34"
 env_logger = "=0.11.11"
