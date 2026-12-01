@@ -79,6 +79,11 @@ jobs:
             --message-format=json > root-tests.json
           for binary in $(jq -r 'select(.profile.test and .executable) | .executable' root-tests.json); do
             for test in $("$binary" --list --ignored --format terse | sed -n 's/: test$//p'); do
+              case "$test" in
+                # Needs a provisioned namespace (fake dpkg-query, /opt helper),
+                # not just a disposable root; see its doc comment.
+                process::supervision_tests::*) continue ;;
+              esac
               sudo --preserve-env OPENWAVE_DISPOSABLE_ROOT=1 "$binary" --ignored --exact "$test" \
                 --test-threads=1 || echo "::warning::disposable-root test $test failed"
             done
