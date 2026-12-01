@@ -1,8 +1,9 @@
-use openwave_core::model::{ErrorCode, OperationError, Result};
+use openwave_core::model::{ErrorCode, OperationError, Result, default_mixes};
 use openwave_runtime::{
     installation::{self, InstallMethod, Installation, NATIVE_PAYLOAD},
     paths::RuntimePaths,
     service::{HostCommands, HostContext},
+    setup,
     uninstall::{self, UninstallPlan},
 };
 use serde_json::{Value, json};
@@ -115,6 +116,25 @@ impl Fixture {
         self.plan.installation.snapshot.as_ref().unwrap()
     }
 }
+/// An inert manual Python-era installation next to the native fixture.
+fn legacy_prefix(root: &Path) -> (PathBuf, PathBuf) {
+    let prefix = root.join("legacy");
+    let module = prefix.join("lib/python3.13/site-packages/wavexlr");
+    put(
+        &prefix.join("bin/openwave"),
+        b"#!/bin/sh\nexec python3 -m wavexlr \"$@\"\n",
+        0o755,
+    );
+    put(&module.join("__init__.py"), b"# inert legacy data", 0o644);
+    put(&module.join("__main__.py"), b"# never executed", 0o644);
+    put(
+        &prefix.join("share/applications/openwave.desktop"),
+        b"[Desktop Entry]\nType=Application\nName=OpenWave\nExec=openwave\n",
+        0o644,
+    );
+    fs::create_dir_all(prefix.join("share/openwave")).unwrap();
+    (prefix, module)
+}
 #[derive(Clone)]
 struct StopFailure {
     fragment: PathBuf,
@@ -190,6 +210,23 @@ fn missing_whole_inventory_can_finish_from_native_copy() {
 #[test]
 fn desktop_cleanup_resolves_only_the_exact_bare_launcher() {
     child("desktop");
+}
+
+#[test]
+fn generated_audio_configuration_is_removed_only_while_unedited() {
+    child("audio");
+}
+#[test]
+fn files_only_removal_checks_staging_and_removes_the_inventory() {
+    child("files-only");
+}
+#[test]
+fn legacy_retirement_previews_confirms_and_keeps_integration() {
+    child("retire");
+}
+#[test]
+fn the_cli_previews_refuses_unconfirmed_and_removes_with_yes() {
+    child("cli");
 }
 
 #[test]
@@ -400,21 +437,7 @@ fn removal_environment_fixture() {
             assert!(foreign.exists());
         }
         "legacy-retry" | "legacy-readable" => {
-            let prefix = root.join("legacy");
-            let module = prefix.join("lib/python3.13/site-packages/wavexlr");
-            put(
-                &prefix.join("bin/openwave"),
-                b"#!/bin/sh\nexec python3 -m wavexlr \"$@\"\n",
-                0o755,
-            );
-            put(&module.join("__init__.py"), b"# inert legacy data", 0o644);
-            put(&module.join("__main__.py"), b"# never executed", 0o644);
-            put(
-                &prefix.join("share/applications/openwave.desktop"),
-                b"[Desktop Entry]\nType=Application\nName=OpenWave\nExec=openwave\n",
-                0o644,
-            );
-            fs::create_dir_all(prefix.join("share/openwave")).unwrap();
+            let (prefix, module) = legacy_prefix(&root);
             let snapshot = installation::inspect_prefix(&prefix, Some(&module))
                 .unwrap()
                 .snapshot
@@ -496,6 +519,127 @@ fn removal_environment_fixture() {
                 directory.join("retry.py").exists(),
                 "Historical executable content is never executed or recursively adopted"
             );
+        }
+        "audio" => {
+            let wireplumber = root
+                .join("config/wireplumber/wireplumber.conf.d")
+                .join(setup::WIREPLUMBER_NAME);
+            let mixes = root
+                .join("config/pipewire/pipewire.conf.d")
+                .join(setup::MIXES_NAME);
+            // The generated WirePlumber file matches the installed asset.
+            let asset = fixture
+                .paths
+                .data
+                .join("wireplumber")
+                .join(setup::WIREPLUMBER_NAME);
+            put(&wireplumber, &fs::read(&asset).unwrap(), 0o600);
+            let rendered = setup::render_mixes_conf(&default_mixes()).unwrap();
+            put(&mixes, format!("{rendered}# edited\n").as_bytes(), 0o600);
+            let result = uninstall::execute(&fixture.paths, &fixture.plan, false, false);
+            assert!(result.success, "{result:?}");
+            assert!(!wireplumber.exists(), "generated configuration is removed");
+            assert!(mixes.exists(), "an edited configuration stays");
+
+            // Saved mix definitions decide what the generated file must be.
+            let mut fixture = Fixture::new(root.join("second"));
+            fixture.plan = uninstall::inspect(&fixture.paths);
+            let mut renamed = default_mixes();
+            renamed.values_mut().next().unwrap().name = "Studio".into();
+            put(
+                &root.join("config/openwave/mixdefs.json"),
+                &serde_json::to_vec(&renamed).unwrap(),
+                0o600,
+            );
+            put(
+                &mixes,
+                setup::render_mixes_conf(&renamed).unwrap().as_bytes(),
+                0o600,
+            );
+            let result = uninstall::execute(&fixture.paths, &fixture.plan, false, false);
+            assert!(result.success, "{result:?}");
+            assert!(!mixes.exists());
+        }
+        "files-only" => {
+            let prefix = fixture.paths.prefix.clone().unwrap();
+            for (stage, error) in [
+                (
+                    "relative",
+                    "DESTDIR must be an absolute separate staging directory",
+                ),
+                (
+                    "/",
+                    "DESTDIR must be an absolute separate staging directory",
+                ),
+            ] {
+                let refused = uninstall::files_only(&prefix, Some(Path::new(stage))).unwrap_err();
+                assert_eq!(refused.message, error);
+            }
+            let relative = uninstall::files_only(Path::new("install"), Some(&root)).unwrap_err();
+            assert_eq!(relative.message, "PREFIX must be absolute");
+            let legacy = legacy_prefix(&root).0;
+            assert!(
+                uninstall::files_only(&legacy, None).is_err(),
+                "no native inventory"
+            );
+
+            // A staged tree is removed without touching the running session.
+            let staged = Path::new("/").join(prefix.strip_prefix(&root).unwrap());
+            uninstall::files_only(&staged, Some(&root)).unwrap();
+            assert!(!fixture.paths.executable.exists());
+            assert!(root.join("config/openwave/scenes.json").exists());
+
+            let installed = Fixture::new(root.join("again"));
+            uninstall::files_only(installed.paths.prefix.as_ref().unwrap(), None).unwrap();
+            assert!(!installed.paths.executable.exists());
+        }
+        "retire" => {
+            let native = fixture.paths.prefix.clone().unwrap();
+            let current = uninstall::retire_legacy(&native, None, true, false);
+            assert!(!current.success);
+            assert!(current.error.unwrap().contains("Python-v1/legacy"));
+            assert!(
+                uninstall::quiesce_legacy(&native, None)
+                    .unwrap_err()
+                    .message
+                    .contains("Not a legacy installation")
+            );
+
+            let (prefix, module) = legacy_prefix(&root);
+            let preview = uninstall::retire_legacy(&prefix, Some(&module), true, false);
+            assert!(preview.success, "{preview:?}");
+            assert!(preview.guidance.starts_with("Retire only "));
+            assert!(
+                module.join("__main__.py").exists(),
+                "a preview changes nothing"
+            );
+            let unconfirmed = uninstall::retire_legacy(&prefix, Some(&module), false, false);
+            assert!(!unconfirmed.success);
+            assert!(unconfirmed.error.unwrap().contains("retire-legacy --yes"));
+
+            let integration = root.join("config/autostart/openwave-autostart.desktop");
+            put(&integration, b"legacy integration to preserve", 0o600);
+            let retired = uninstall::retire_legacy(&prefix, Some(&module), false, true);
+            assert!(retired.success, "{retired:?}");
+            assert!(retired.app_removed);
+            assert!(!module.join("__main__.py").exists());
+            assert!(integration.exists());
+            assert!(root.join("config/openwave/scenes.json").exists());
+        }
+        "cli" => {
+            assert_eq!(
+                uninstall::cli(&fixture.paths, true, false, true),
+                0,
+                "dry run"
+            );
+            // Output goes to a pipe, so an unconfirmed run cannot ask.
+            assert_eq!(uninstall::cli(&fixture.paths, false, false, false), 2);
+            assert!(fixture.paths.executable.exists());
+            assert_eq!(uninstall::cli(&fixture.paths, false, true, false), 0);
+            assert!(!fixture.paths.executable.exists());
+            assert!(root.join("config/openwave/scenes.json").exists());
+            // Nothing left to remove: the plan has nothing to execute.
+            let _ = uninstall::cli(&fixture.paths, false, true, false);
         }
         _ => panic!("unknown fixture"),
     }
