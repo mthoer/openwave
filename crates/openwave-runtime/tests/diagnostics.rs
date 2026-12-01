@@ -119,3 +119,45 @@ fn native_informational_cli_needs_no_runtime_environment() {
         }
     }
 }
+
+#[test]
+fn the_cli_writes_a_private_report_and_never_overwrites_one() {
+    let directory = tempfile::tempdir().unwrap();
+    let diag = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_openwave-diag"))
+            .current_dir(directory.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let named = directory.path().join("report.txt");
+    let output = diag(&["-o", named.to_str().unwrap()]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report = fs::read_to_string(&named).unwrap();
+    assert!(report.contains(openwave_core::VERSION));
+    assert_eq!(
+        fs::metadata(&named).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+
+    let again = diag(&["-o", named.to_str().unwrap()]);
+    assert!(
+        !again.status.success(),
+        "an existing report is never clobbered"
+    );
+    assert!(String::from_utf8_lossy(&again.stderr).starts_with("openwave-diag: "));
+
+    // Without -o, the report is named after the time it was taken.
+    assert!(diag(&[]).status.success());
+    assert!(fs::read_dir(directory.path()).unwrap().any(|entry| {
+        entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("openwave-diag-")
+    }));
+}
