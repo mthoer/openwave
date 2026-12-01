@@ -450,6 +450,9 @@ impl AppUi {
         if !first {
             self.start_hidden.set(false);
         }
+        if first {
+            self.schedule_snapshot();
+        }
         let snapshot = self.handle.snapshot();
         *self.latest.borrow_mut() = Arc::clone(&snapshot);
         if snapshot.setup_phase == SetupPhase::Ready {
@@ -459,6 +462,41 @@ impl AppUi {
             self.render_setup(&snapshot.setup_phase);
         }
         self.refresh(snapshot);
+    }
+
+    /// Development aid: `OPENWAVE_SNAPSHOT=<png>` renders the window once it has
+    /// settled, writes it to that path and quits. Wayland compositors do not let
+    /// another process capture the window without an interactive prompt.
+    fn schedule_snapshot(self: &Rc<Self>) {
+        let Some(path) = std::env::var_os("OPENWAVE_SNAPSHOT") else {
+            return;
+        };
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(Duration::from_secs(4), move || {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let window = ui.window.upcast_ref::<gtk::Widget>();
+            let (width, height) = (window.width(), window.height());
+            let paintable = gtk::WidgetPaintable::new(Some(window));
+            let snapshot = gtk::Snapshot::new();
+            paintable.snapshot(&snapshot, f64::from(width), f64::from(height));
+            let saved = match (
+                snapshot.to_node(),
+                window.native().and_then(|n| n.renderer()),
+            ) {
+                (Some(node), Some(renderer)) => renderer
+                    .render_texture(node, None)
+                    .save_to_png(&path)
+                    .map_err(|error| error.to_string()),
+                _ => Err("window has nothing to render".into()),
+            };
+            match saved {
+                Ok(()) => eprintln!("openwave: snapshot written to {}", path.to_string_lossy()),
+                Err(error) => eprintln!("openwave: snapshot failed: {error}"),
+            }
+            ui.application.quit();
+        });
     }
 
     /// Ordinary activation and first-run Continue converge here: no alternate window lifecycle.

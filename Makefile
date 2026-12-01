@@ -1,4 +1,7 @@
 PREFIX ?= /usr/local
+# The installer refuses symlinked path components. Resolve them up front so a
+# prefix like $HOME/.local works where /home links to /var/home (Fedora Atomic).
+override PREFIX := $(shell realpath -m -- '$(PREFIX)')
 DESTDIR ?=
 INSTALL_METHOD ?= manual
 CARGO ?= cargo

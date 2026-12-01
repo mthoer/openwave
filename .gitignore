@@ -17,3 +17,7 @@ __pycache__/
 /result
 /result-*
 /compile_commands.json
+
+# Machine-specific settings for scripts/atomic-dev.sh; see .env.example.
+/.env.local
+/.env

@@ -38,9 +38,24 @@ make install PREFIX="$HOME/.local"
 "$HOME/.local/bin/openwave"
 ```
 
+On Fedora Atomic `/home` is a symbolic link to `/var/home`. The installer refuses symlinked path components, so the Makefile resolves `PREFIX` to its canonical path first; `PREFIX="$HOME/.local"` therefore works as written.
+
 The public binaries live in `<prefix>/bin`, the private maintenance helper in `<prefix>/libexec`, and assets plus the hashed installation receipt in `<prefix>/share/openwave`. Add `~/.local/bin` to your session's PATH if needed. Do not use `sudo make install` or elevate a helper from your checkout/home directory.
 
 Use **Application menu → Uninstall OpenWave…** or `"$HOME/.local/bin/openwave" --uninstall` to inspect and confirm removal of a manual user-prefix installation and eligible owned integration without a checkout. `--dry-run` only inspects; `--yes` supplies explicit noninteractive confirmation. Settings/scenes are preserved unless separately selected; package-managed files and declarative configuration stay with their manager. Changed recorded files, unrecorded siblings and symlink boundaries are not blindly deleted. If removal is interrupted, retain its recovery bundle and use the exact printed retry command. `make uninstall` is only confirmed application-files removal, not service/settings cleanup; see [uninstall options](../README.md#uninstall).
+
+### Building in a toolbox or distrobox
+
+The development headers can stay out of the host image: build in a container with the same Fedora release as the host and install on the host, where the binaries run against the host's GTK, libadwaita and libusb. `scripts/atomic-dev.sh` wraps this. Machine-specific values such as the container name live in an untracked `.env.local`; copy `.env.example` to start:
+
+```sh
+cp .env.example .env.local      # set OPENWAVE_DISTROBOX, optionally OPENWAVE_PREFIX
+scripts/atomic-dev.sh build     # cargo build in the container
+scripts/atomic-dev.sh install   # make install on the host
+scripts/atomic-dev.sh test      # cargo test in the container
+```
+
+Only the build runs in the container. Run OpenWave itself, its capture service and the installation on the host, for the host's PipeWire session, ALSA cards and USB permissions.
 
 ## First-run host integration
 
