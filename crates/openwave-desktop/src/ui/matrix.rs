@@ -5,7 +5,11 @@ use super::{
     },
     dialogs,
 };
-use crate::{Submit, icons::Icons};
+use crate::{
+    Submit,
+    i18n::{tr, trf},
+    icons::Icons,
+};
 use adw::prelude::*;
 use gtk::{gdk, glib};
 use openwave_core::{
@@ -220,8 +224,8 @@ impl MatrixView {
         widget.append(&console);
         let masters = strip_row();
         console.set_child(Some(&masters));
-        let add_source = add_tile("Add Source", "openwave-add-source", false);
-        let add_mix = add_tile("Add Mix", "openwave-add-mix", true);
+        let add_source = add_tile(tr("Add Source"), "openwave-add-source", false);
+        let add_mix = add_tile(tr("Add Mix"), "openwave-add-mix", true);
         let state = Rc::new(MatrixState {
             strips,
             masters,
@@ -366,7 +370,13 @@ impl MatrixState {
     fn build_cell(self: &Rc<Self>, source: &SourceId, mix: &Mix) -> (gtk::Box, Fader, gtk::Label) {
         let column = gtk::Box::new(gtk::Orientation::Vertical, 4);
         column.add_css_class("openwave-send");
-        let cell = Fader::vertical(false, &format!("{source} send to {}", mix.id));
+        let cell = Fader::vertical(
+            false,
+            &trf(
+                "{source} send to {mix}",
+                &[("source", &source), ("mix", &mix.id)],
+            ),
+        );
         cell.widget.add_css_class("openwave-mix-cell");
         cell.widget.set_vexpand(true);
         cell.scale
@@ -409,16 +419,16 @@ impl MatrixState {
         content.append(&top);
         let handle = self.icons.image("list-drag-handle-symbolic", 14);
         handle.add_css_class("dim-label");
-        handle.set_tooltip_text(Some(
+        handle.set_tooltip_text(Some(tr(
             "Drag the middle onto another strip to group; its edges to reorder",
-        ));
+        )));
         handle.set_hexpand(true);
         handle.set_halign(gtk::Align::Start);
         top.append(&handle);
         let switch = button(
             &self.icons,
             "mail-send-receive-symbolic",
-            "Switch to this source",
+            tr("Switch to this source"),
         );
         top.append(&switch);
         let (sid, weak) = (source.id.clone(), Rc::downgrade(self));
@@ -443,7 +453,7 @@ impl MatrixState {
         let menu = gtk::MenuButton::builder()
             .icon_name("view-more-symbolic")
             .valign(gtk::Align::Center)
-            .tooltip_text("Edit, order, group or remove")
+            .tooltip_text(tr("Edit, order, group or remove"))
             .build();
         menu.add_css_class("flat");
         menu.add_css_class("circular");
@@ -468,7 +478,7 @@ impl MatrixState {
         content.append(&status);
         let fader = Fader::new(
             source.kind == SourceKind::Device,
-            &format!("{} source trim", source.name),
+            &trf("{source} source trim", &[("source", &source.name)]),
         );
         fader.widget.add_css_class("openwave-trim");
         fader
@@ -500,8 +510,8 @@ impl MatrixState {
         sends.add_css_class("openwave-sends");
         content.append(&sends);
         let fx_button = gtk::MenuButton::builder()
-            .label("FX")
-            .tooltip_text("Effects: low cut, gate, compressor, EQ, delay")
+            .label(tr("FX"))
+            .tooltip_text(tr("Effects: low cut, gate, compressor, EQ, delay"))
             .build();
         fx_button.add_css_class("openwave-fx");
         content.append(&fx_button);
@@ -538,7 +548,7 @@ impl MatrixState {
         pop.set_child(Some(&body));
         menu.set_popover(Some(&pop));
         let (sid, weak) = (source.id.clone(), Rc::downgrade(self));
-        menu_button(&pop, &body, "Edit source…", move || {
+        menu_button(&pop, &body, tr("Edit source…"), move || {
             if let Some(state) = weak.upgrade() {
                 if let Some(parent) = parent(&state.strips) {
                     dialogs::edit_source(
@@ -551,7 +561,7 @@ impl MatrixState {
                 }
             }
         });
-        for (text, delta) in [("Move left", -1), ("Move right", 1)] {
+        for (text, delta) in [(tr("Move left"), -1), (tr("Move right"), 1)] {
             let (sid, weak) = (source.id.clone(), Rc::downgrade(self));
             menu_button(&pop, &body, text, move || {
                 if let Some(state) = weak.upgrade() {
@@ -560,7 +570,7 @@ impl MatrixState {
             });
         }
         let (sid, weak) = (source.id.clone(), Rc::downgrade(self));
-        let leave = menu_button(&pop, &body, "Leave group", move || {
+        let leave = menu_button(&pop, &body, tr("Leave group"), move || {
             if let Some(state) = weak.upgrade() {
                 (state.submit)(AppCommand::LeaveGroup {
                     source: sid.clone(),
@@ -568,7 +578,7 @@ impl MatrixState {
             }
         });
         let (sid, weak) = (source.id.clone(), Rc::downgrade(self));
-        let remove = menu_button(&pop, &body, "Remove source", move || {
+        let remove = menu_button(&pop, &body, tr("Remove source"), move || {
             if let Some(state) = weak.upgrade() {
                 if let Some(parent) = parent(&state.strips) {
                     dialogs::remove_source(
@@ -635,7 +645,7 @@ impl MatrixState {
         console.set_vexpand(true);
         console.set_halign(gtk::Align::Center);
         column.append(&console);
-        let fader = Fader::vertical(false, &format!("{} master volume", mix.name));
+        let fader = Fader::vertical(false, &trf("{mix} master volume", &[("mix", &mix.name)]));
         fader.widget.set_vexpand(true);
         fader
             .scale
@@ -660,14 +670,14 @@ impl MatrixState {
         let menu = gtk::MenuButton::builder()
             .icon_name("view-more-symbolic")
             .valign(gtk::Align::Center)
-            .tooltip_text(format!("{} output, rename, delete", mix.name))
+            .tooltip_text(trf("{mix} output, rename, delete", &[("mix", &mix.name)]))
             .build();
         menu.set_widget_name(&format!("mix-{}-menu", mix.id));
         menu.add_css_class("flat");
         inner.append(&menu);
-        menu.update_property(&[gtk::accessible::Property::Label(&format!(
-            "{} output",
-            mix.name
+        menu.update_property(&[gtk::accessible::Property::Label(&trf(
+            "{mix} output",
+            &[("mix", &mix.name)],
         ))]);
         let pop = gtk::Popover::new();
         let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
@@ -709,9 +719,10 @@ impl MatrixState {
             }
         });
         let published = gtk::Label::builder()
-            .label(format!(
-                "Published input: {}\nopenwave_capture_{}",
-                mix.description, mix.id
+            .label(trf(
+                "Published input: {input}
+openwave_capture_{mix}",
+                &[("input", &mix.description), ("mix", &mix.id)],
             ))
             .wrap(true)
             .xalign(0.0)
@@ -722,7 +733,7 @@ impl MatrixState {
         body.append(&published);
         body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         let (mid, weak) = (mix.id.clone(), Rc::downgrade(self));
-        menu_button(&pop, &body, "Rename Mix…", move || {
+        menu_button(&pop, &body, tr("Rename Mix…"), move || {
             if let Some(state) = weak.upgrade() {
                 if let Some(parent) = parent(&state.strips) {
                     dialogs::edit_mix(
@@ -735,7 +746,7 @@ impl MatrixState {
                 }
             }
         });
-        for (title, delta) in [("Move left", -1), ("Move right", 1)] {
+        for (title, delta) in [(tr("Move left"), -1), (tr("Move right"), 1)] {
             let (mid, weak) = (mix.id.clone(), Rc::downgrade(self));
             menu_button(&pop, &body, title, move || {
                 if let Some(state) = weak.upgrade() {
@@ -754,7 +765,7 @@ impl MatrixState {
             });
         }
         let (mid, weak) = (mix.id.clone(), Rc::downgrade(self));
-        let remove = menu_button(&pop, &body, "Delete Mix", move || {
+        let remove = menu_button(&pop, &body, tr("Delete Mix"), move || {
             if let Some(state) = weak.upgrade() {
                 if let Some(parent) = parent(&state.strips) {
                     dialogs::remove_mix(
@@ -768,7 +779,7 @@ impl MatrixState {
         });
         remove.add_css_class("error");
         let delete_hint = gtk::Label::builder()
-            .label("OpenWave needs at least one mix.")
+            .label(tr("OpenWave needs at least one mix."))
             .wrap(true)
             .xalign(0.0)
             .build();
@@ -800,7 +811,7 @@ impl MatrixState {
             if let Some(source) = snapshot.desired.sources.get(id) {
                 row.title.set_label(&source.name);
                 row.title.set_tooltip_text(Some(&source.name));
-                let trim_label = format!("{} source trim", source.name);
+                let trim_label = trf("{source} source trim", &[("source", &source.name)]);
                 row.fader.scale.set_tooltip_text(Some(&trim_label));
                 row.fader
                     .scale
@@ -820,9 +831,9 @@ impl MatrixState {
                 row.group.set_visible(!source.group.is_empty());
                 reserve(&row.switch, !source.group.is_empty());
                 row.leave.set_sensitive(!source.group.is_empty());
-                row.group.set_tooltip_text(Some(&format!(
-                    "Only one source in “{}” is live at a time",
-                    source.group
+                row.group.set_tooltip_text(Some(&trf(
+                    "Only one source in “{group}” is live at a time",
+                    &[("group", &source.group)],
                 )));
                 row.fader.render(source.level, source.muted);
                 css(&row.widget, "openwave-muted", source.muted);
@@ -834,9 +845,9 @@ impl MatrixState {
                 let waiting =
                     source.kind == SourceKind::App && claims.get(id).is_none_or(Vec::is_empty);
                 row.status.set_label(if !available {
-                    "Capture device not connected"
+                    tr("Capture device not connected")
                 } else if waiting {
-                    "Waiting for audio"
+                    tr("Waiting for audio")
                 } else {
                     ""
                 });
@@ -845,9 +856,9 @@ impl MatrixState {
                 css(&row.title, "dim-label", !available);
                 row.remove.set_sensitive(!source.protected || !available);
                 row.remove.set_tooltip_text(Some(if source.protected {
-                    "Remove disconnected device"
+                    tr("Remove disconnected device")
                 } else {
-                    "Remove source"
+                    tr("Remove source")
                 }));
                 if let Some(fx) = &row.fx {
                     fx.render(
@@ -881,7 +892,7 @@ impl MatrixState {
                     caption.set_label(short_name(&mix.name));
                     caption.set_tooltip_text(Some(&mix.name));
                 }
-                let master_label = format!("{} master volume", mix.name);
+                let master_label = trf("{mix} master volume", &[("mix", &mix.name)]);
                 header.fader.scale.set_tooltip_text(Some(&master_label));
                 header
                     .fader
@@ -889,13 +900,14 @@ impl MatrixState {
                     .update_property(&[gtk::accessible::Property::Label(&master_label)]);
                 header
                     .menu
-                    .update_property(&[gtk::accessible::Property::Label(&format!(
-                        "{} output",
-                        mix.name
+                    .update_property(&[gtk::accessible::Property::Label(&trf(
+                        "{mix} output",
+                        &[("mix", &mix.name)],
                     ))]);
-                header
-                    .menu
-                    .set_tooltip_text(Some(&format!("{} output, rename, delete", mix.name)));
+                header.menu.set_tooltip_text(Some(&trf(
+                    "{mix} output, rename, delete",
+                    &[("mix", &mix.name)],
+                )));
                 if previous
                     .desired
                     .mixes
@@ -926,8 +938,8 @@ impl MatrixState {
                 );
                 let description = match &resolved {
                     Ok(OutputDecision::Monitor(output)) => output.name.as_str(),
-                    _ if current == "none" => "Not monitored",
-                    _ => "No output",
+                    _ if current == "none" => tr("Not monitored"),
+                    _ => tr("No output"),
                 };
                 let fed = snapshot.desired.sources.iter().any(|(sid, source)| {
                     let key = format!("{sid}.{id}");
@@ -942,26 +954,26 @@ impl MatrixState {
                 header.output.set_label(if fed {
                     description
                 } else {
-                    "No sources routed"
+                    tr("No sources routed")
                 });
                 header.output.set_tooltip_text(Some(if fed {
                     description
                 } else {
-                    "Every source is at zero or muted for this mix. Raise a slider in this column."
+                    tr("Every source is at zero or muted for this mix. Raise a slider in this column.")
                 }));
                 let auto = if current == "auto" {
                     match &resolved {
                         Ok(OutputDecision::Monitor(output)) => {
-                            format!("Automatic — {}", output.name)
+                            trf("Automatic — {output}", &[("output", &output.name)])
                         }
-                        _ => "Automatic".into(),
+                        _ => tr("Automatic").into(),
                     }
                 } else {
-                    "Automatic".into()
+                    tr("Automatic").into()
                 };
                 let mut choices = vec![
                     ("auto".to_owned(), auto),
-                    ("none".to_owned(), "Not monitored".to_owned()),
+                    ("none".to_owned(), tr("Not monitored").to_owned()),
                 ];
                 choices.extend(
                     snapshot
@@ -971,7 +983,10 @@ impl MatrixState {
                         .map(|output| (output.node_name.clone(), output.name.clone())),
                 );
                 if !choices.iter().any(|(name, _)| name == current) {
-                    choices.push((current.into(), format!("{current} (unavailable)")));
+                    choices.push((
+                        current.into(),
+                        trf("{output} (unavailable)", &[("output", &current)]),
+                    ));
                 }
                 if *header.output_entries.borrow() != choices {
                     while let Some(child) = header.output_list.first_child() {
@@ -1154,12 +1169,12 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
-    fn strip_button(view: &MatrixView, source: &str, label: &str) -> gtk::Button {
+    fn strip_button(view: &MatrixView, source: &str, label: &'static str) -> gtk::Button {
         let rows = view.state.rows.borrow();
         let row = &rows[&SourceId::new(source).unwrap()];
         descendants::<gtk::Button>(&row.widget)
             .into_iter()
-            .find(|button| button.label().as_deref() == Some(label))
+            .find(|button| button.label().as_deref() == Some(tr(label)))
             .unwrap_or_else(|| panic!("{source} has no {label} button"))
     }
     /// Asserts that a new dialog now lies on top. Dialogs stack, and the
@@ -1170,6 +1185,69 @@ mod tests {
         let top = window.visible_dialog();
         assert!(top.is_some() && top != *last, "{what} dialog did not open");
         *last = top;
+    }
+
+    #[test]
+    #[ignore = "requires the isolated installed GTK test runner"]
+    fn strips_and_masters_describe_devices_and_outputs() {
+        crate::ui::test_support::init_gtk();
+        let rig = Rig::new(serde_json::json!({}), vec![]);
+        let view = MatrixView::new(icons(), rig.submitter());
+        let mut snapshot = (*rig.snapshot()).clone();
+        let mut desired = (*snapshot.desired).clone();
+        let mic: Source = serde_json::from_value(serde_json::json!({
+            "id": "mic", "kind": "device", "name": "Wave XLR", "icon_name": "audio-input-microphone-symbolic",
+            "match_app_names": [], "node_name": "alsa_input.usb-Elgato_Systems_Elgato_Wave_XLR_X-00.mono-fallback",
+            "level": 1.0, "muted": false, "protected": true, "group": ""
+        }))
+        .unwrap();
+        desired.sources.insert(mic.id.clone(), mic.clone());
+        let (personal, chat) = (MixId::new("personal").unwrap(), MixId::new("chat").unwrap());
+        desired
+            .matrix
+            .outputs
+            .insert(personal.clone(), "auto".into());
+        desired
+            .matrix
+            .outputs
+            .insert(chat.clone(), "gone_sink".into());
+        snapshot.desired = Arc::new(desired);
+        snapshot.outputs = Arc::new(vec![OutputSnapshot {
+            identity: NodeIdentity {
+                server_cookie: 1,
+                object_serial: "70".into(),
+            },
+            node_id: 70,
+            node_name: "speakers".into(),
+            name: "Speakers".into(),
+            priority: 1000,
+            is_wave: false,
+            properties: Default::default(),
+        }]);
+        snapshot.default_output = Some("speakers".into());
+        view.render(Arc::new(snapshot));
+
+        let rows = view.state.rows.borrow();
+        let row = &rows[&mic.id];
+        assert_eq!(row.status.label(), tr("Capture device not connected"));
+        assert_eq!(
+            row.remove.tooltip_text().as_deref(),
+            Some(tr("Remove disconnected device"))
+        );
+        assert!(
+            row.remove.is_sensitive(),
+            "a disconnected protected row can go"
+        );
+        let headers = view.state.headers.borrow();
+        let entries = |mix: &MixId| headers[mix].output_entries.borrow().clone();
+        assert!(entries(&personal).contains(&(
+            "auto".into(),
+            trf("Automatic — {output}", &[("output", &"Speakers")])
+        )));
+        assert!(entries(&chat).contains(&(
+            "gone_sink".into(),
+            trf("{output} (unavailable)", &[("output", &"gone_sink")])
+        )));
     }
 
     #[test]
@@ -1250,11 +1328,11 @@ mod tests {
         opened(&window, &mut shown, "Add Source");
         view.state.add_mix.emit_clicked();
         opened(&window, &mut shown, "Add Mix");
-        let master = |label: &str| {
+        let master = |label: &'static str| {
             let headers = view.state.masters.clone();
             descendants::<gtk::Button>(&headers)
                 .into_iter()
-                .find(|button| button.label().as_deref() == Some(label))
+                .find(|button| button.label().as_deref() == Some(tr(label)))
                 .unwrap_or_else(|| panic!("no {label} in the masters"))
         };
         master("Rename Mix…").emit_clicked();

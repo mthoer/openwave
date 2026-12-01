@@ -11,7 +11,7 @@ use openwave_core::{
 };
 use openwave_runtime::controller::{AppCommand, EditTiming};
 
-use crate::{Submit, icons::Icons};
+use crate::{Submit, i18n::tr, icons::Icons};
 
 use super::components::{device_slider::DeviceSlider, value_row};
 
@@ -109,49 +109,53 @@ impl Sidebar {
 
         let selector_group = adw::PreferencesGroup::new();
         selector_group.set_visible(false);
-        let selector = adw::ComboRow::builder().title("Device").build();
+        let selector = adw::ComboRow::builder().title(tr("Device")).build();
         selector_group.add(&selector);
         content.append(&selector_group);
 
-        let microphone = adw::PreferencesGroup::builder().title("Microphone").build();
+        let microphone = adw::PreferencesGroup::builder()
+            .title(tr("Microphone"))
+            .build();
         content.append(&microphone);
         let mute = adw::SwitchRow::builder()
-            .title("Mute")
-            .subtitle("Toggle microphone mute")
+            .title(tr("Mute"))
+            .subtitle(tr("Toggle microphone mute"))
             .build();
         microphone.add(&mute);
         let gain = DeviceSlider::new(
-            "Gain",
+            tr("Gain"),
             8,
-            "Microphone gain",
+            tr("Microphone gain"),
             &gtk::Adjustment::new(0.0, 0.0, 0x5000 as f64, 0x40 as f64, 0x200 as f64, 0.0),
             |unit, value| format_gain(value as u16, unit.profile.profile().gain_scale),
         );
         let gain_lock = gtk::ToggleButton::builder()
             .valign(gtk::Align::Center)
-            .tooltip_text("Lock gain")
+            .tooltip_text(tr("Lock gain"))
             .build();
         gain_lock.set_child(Some(&icons.image("changes-allow-symbolic", 16)));
         gain_lock.add_css_class("flat");
         gain.value_row.add_suffix(&gain_lock);
         gain.add_to(&microphone);
         let phantom = adw::SwitchRow::builder()
-            .title("48V Phantom Power")
-            .subtitle("For condenser microphones. Leave off for dynamic mics.")
+            .title(tr("48V Phantom Power"))
+            .subtitle(tr("For condenser microphones. Leave off for dynamic mics."))
             .build();
         microphone.add(&phantom);
-        let (knob_row, knob) = value_row("Knob Controls", 0);
-        knob_row.set_subtitle("What the physical knob adjusts");
+        let (knob_row, knob) = value_row(tr("Knob Controls"), 0);
+        knob_row.set_subtitle(tr("What the physical knob adjusts"));
         knob.remove_css_class("monospace");
         knob.add_css_class("dim-label");
         microphone.add(&knob_row);
 
-        let headphones = adw::PreferencesGroup::builder().title("Headphones").build();
+        let headphones = adw::PreferencesGroup::builder()
+            .title(tr("Headphones"))
+            .build();
         content.append(&headphones);
         let headphone = DeviceSlider::new(
-            "Volume",
+            tr("Volume"),
             10,
-            "Headphone volume",
+            tr("Headphone volume"),
             &gtk::Adjustment::new(-60.0, -60.0, 0.0, 0.5, 2.0, 0.0),
             |unit, value| {
                 if unit.profile.profile().legacy.is_none() {
@@ -163,14 +167,14 @@ impl Sidebar {
         );
         headphone.add_to(&headphones);
         let low_z = adw::SwitchRow::builder()
-            .title("Low Impedance")
-            .subtitle("For low impedance headphones")
+            .title(tr("Low Impedance"))
+            .subtitle(tr("For low impedance headphones"))
             .build();
         headphones.add(&low_z);
         let monitor = DeviceSlider::new(
-            "Monitor Mix",
+            tr("Monitor Mix"),
             8,
-            "Microphone / PC monitor mix",
+            tr("Microphone / PC monitor mix"),
             &gtk::Adjustment::new(0.0, 0.0, 0x6400 as f64, 0x100 as f64, 0x800 as f64, 0.0),
             |unit, value| {
                 format!(
@@ -181,7 +185,7 @@ impl Sidebar {
         );
         monitor
             .value_row
-            .set_subtitle("Mic / PC monitoring balance");
+            .set_subtitle(tr("Mic / PC monitoring balance"));
         monitor.add_to(&headphones);
         {
             let interaction = interaction.clone();
@@ -213,48 +217,52 @@ impl Sidebar {
         }
 
         let settings = adw::PreferencesGroup::builder()
-            .title("Application settings")
+            .title(tr("Application settings"))
             .build();
         content.append(&settings);
         let autostart = adw::SwitchRow::builder()
-            .title("Start at login")
-            .subtitle("Keeps mixes routed before you open anything")
+            .title(tr("Start at login"))
+            .subtitle(tr("Keeps mixes routed before you open anything"))
             .build();
         settings.add(&autostart);
         let hidden_autostart = adw::SwitchRow::builder()
-            .title("Start in the tray")
-            .subtitle("No window on login; open it from the tray icon")
+            .title(tr("Start in the tray"))
+            .subtitle(tr("No window on login; open it from the tray icon"))
             .build();
         settings.add(&hidden_autostart);
-        let colors = gtk::StringList::new(&["White", "Black"]);
+        let colors = gtk::StringList::new(&[tr("White"), tr("Black")]);
         let tray_color = adw::ComboRow::builder()
-            .title("Tray icon color")
-            .subtitle("White for dark panels, black for light panels. Red when muted.")
+            .title(tr("Tray icon color"))
+            .subtitle(tr(
+                "White for dark panels, black for light panels. Red when muted.",
+            ))
             .model(&colors)
             .build();
         settings.add(&tray_color);
         let usb_reset_on_silence = adw::SwitchRow::builder()
-            .title("Reset silent microphone")
-            .subtitle(
+            .title(tr("Reset silent microphone"))
+            .subtitle(tr(
                 "The capture service resets a device that records only silence. Never while muted.",
-            )
+            ))
             .build();
         settings.add(&usb_reset_on_silence);
 
         let info_group = adw::PreferencesGroup::new();
         content.append(&info_group);
-        let info = adw::ExpanderRow::builder().title("Device Info").build();
+        let info = adw::ExpanderRow::builder().title(tr("Device Info")).build();
         info_group.add(&info);
-        let firmware = info_row(&info, "Firmware");
+        let firmware = info_row(&info, tr("Firmware"));
         let api = info_row(&info, "API");
-        let serial = info_row(&info, "Serial");
+        let serial = info_row(&info, tr("Serial"));
         let reset_button = gtk::Button::builder()
-            .label("Reset")
+            .label(tr("Reset"))
             .valign(gtk::Align::Center)
             .build();
         let reset = adw::ActionRow::builder()
-            .title("Reset USB connection")
-            .subtitle("Like replugging; fixes a microphone that records only silence")
+            .title(tr("Reset USB connection"))
+            .subtitle(tr(
+                "Like replugging; fixes a microphone that records only silence",
+            ))
             .activatable_widget(&reset_button)
             .build();
         reset.add_suffix(&reset_button);
@@ -534,9 +542,9 @@ impl Sidebar {
         }
         self.gain_lock
             .set_tooltip_text(Some(if snapshot.preferences.gain_locked {
-                "Gain locked — click to unlock"
+                tr("Gain locked — click to unlock")
             } else {
-                "Lock gain"
+                tr("Lock gain")
             }));
         self.gain_lock
             .set_sensitive(accepting && selected.is_some());
@@ -620,9 +628,9 @@ impl Sidebar {
             .set_visible(profile.is_some_and(|profile| profile.legacy.is_some()));
         self.knob
             .set_label(match state.map(|state| state.knob_mode) {
-                Some(KnobMode::Gain) => "Gain",
-                Some(KnobMode::Headphones) => "Headphones",
-                Some(KnobMode::MonitorMix) => "Monitor Mix",
+                Some(KnobMode::Gain) => tr("Gain"),
+                Some(KnobMode::Headphones) => tr("Headphones"),
+                Some(KnobMode::MonitorMix) => tr("Monitor Mix"),
                 Some(KnobMode::None) | None => "—",
             });
         self.firmware
@@ -674,6 +682,39 @@ mod tests {
 
     #[test]
     #[ignore = "requires the isolated installed GTK test runner"]
+    fn gain_lock_and_knob_mode_are_described() {
+        crate::ui::test_support::init_gtk();
+        let rig = Rig::new(serde_json::json!({}), vec![unit("A", 1, -24.0)]);
+        let sidebar = Sidebar::new(icons(), rig.submitter());
+        let base = rig.snapshot();
+        let mut locked = (*base).clone();
+        let mut preferences = (*locked.preferences).clone();
+        preferences.gain_locked = true;
+        locked.preferences = Arc::new(preferences);
+        sidebar.render(Arc::new(locked));
+        assert_eq!(
+            sidebar.gain_lock.tooltip_text().as_deref(),
+            Some(tr("Gain locked — click to unlock"))
+        );
+        for (mode, label) in [
+            (KnobMode::Gain, tr("Gain")),
+            (KnobMode::Headphones, tr("Headphones")),
+            (KnobMode::MonitorMix, tr("Monitor Mix")),
+            (KnobMode::None, "—"),
+        ] {
+            let mut snapshot = (*base).clone();
+            let mut units = (*snapshot.units).clone();
+            if let openwave_core::model::Observation::Known(state) = &mut units[0].state {
+                state.knob_mode = mode;
+            }
+            snapshot.units = Arc::new(units);
+            sidebar.render(Arc::new(snapshot));
+            assert_eq!(sidebar.knob.label(), label, "{mode:?}");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the isolated installed GTK test runner"]
     fn reset_row_and_silence_setting_submit_their_commands() {
         crate::ui::test_support::init_gtk();
         let a = unit("A", 1, -24.0);
@@ -683,7 +724,7 @@ mod tests {
         assert!(sidebar.reset.is_sensitive());
         descendants::<gtk::Button>(&sidebar.reset)
             .into_iter()
-            .find(|button| button.label().as_deref() == Some("Reset"))
+            .find(|button| button.label().as_deref() == Some(tr("Reset")))
             .expect("reset button")
             .emit_clicked();
         rig.finish_submissions();

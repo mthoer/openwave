@@ -1,37 +1,41 @@
 use super::components::editor::{action, cancel, navigation_dialog, page, require_name};
-use crate::{Submit, icons::Icons};
+use crate::{
+    Submit,
+    i18n::{n_, tr, trf},
+    icons::Icons,
+};
 use adw::prelude::*;
 use openwave_core::{model::*, routing::normalize_identity};
 use openwave_runtime::controller::AppCommand;
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc, sync::Arc};
 
 const SOURCE_ICONS: &[(&str, &str)] = &[
-    ("applications-multimedia-symbolic", "Generic"),
-    ("applications-games-symbolic", "Games"),
-    ("input-gaming-symbolic", "Controller"),
-    ("audio-x-generic-symbolic", "Music"),
-    ("multimedia-player-symbolic", "Player"),
-    ("user-available-symbolic", "Voice"),
-    ("system-users-symbolic", "Chat"),
-    ("web-browser-symbolic", "Browser"),
-    ("video-display-symbolic", "Video"),
-    ("preferences-desktop-multimedia-symbolic", "Media"),
-    ("audio-headphones-symbolic", "Headphones"),
-    ("microphone-sensitivity-high-symbolic", "Mic"),
+    ("applications-multimedia-symbolic", n_("Generic")),
+    ("applications-games-symbolic", n_("Games")),
+    ("input-gaming-symbolic", n_("Controller")),
+    ("audio-x-generic-symbolic", n_("Music")),
+    ("multimedia-player-symbolic", n_("Player")),
+    ("user-available-symbolic", n_("Voice")),
+    ("system-users-symbolic", n_("Chat")),
+    ("web-browser-symbolic", n_("Browser")),
+    ("video-display-symbolic", n_("Video")),
+    ("preferences-desktop-multimedia-symbolic", n_("Media")),
+    ("audio-headphones-symbolic", n_("Headphones")),
+    ("microphone-sensitivity-high-symbolic", n_("Mic")),
 ];
 const MIX_ICONS: &[(&str, &str)] = &[
-    ("audio-headphones-symbolic", "Headphones"),
-    ("audio-speakers-symbolic", "Speakers"),
-    ("system-users-symbolic", "Chat"),
-    ("media-record-symbolic", "Record"),
-    ("camera-video-symbolic", "Stream"),
-    ("applications-games-symbolic", "Games"),
-    ("audio-x-generic-symbolic", "Music"),
-    ("microphone-sensitivity-high-symbolic", "Mic"),
-    ("audio-card-symbolic", "Audio"),
-    ("applications-multimedia-symbolic", "Media"),
-    ("network-transmit-symbolic", "Send"),
-    ("multimedia-player-symbolic", "Player"),
+    ("audio-headphones-symbolic", n_("Headphones")),
+    ("audio-speakers-symbolic", n_("Speakers")),
+    ("system-users-symbolic", n_("Chat")),
+    ("media-record-symbolic", n_("Record")),
+    ("camera-video-symbolic", n_("Stream")),
+    ("applications-games-symbolic", n_("Games")),
+    ("audio-x-generic-symbolic", n_("Music")),
+    ("microphone-sensitivity-high-symbolic", n_("Mic")),
+    ("audio-card-symbolic", n_("Audio")),
+    ("applications-multimedia-symbolic", n_("Media")),
+    ("network-transmit-symbolic", n_("Send")),
+    ("multimedia-player-symbolic", n_("Player")),
 ];
 
 fn hint(text: &str) -> gtk::Label {
@@ -55,10 +59,10 @@ fn icon_picker(
     body: &gtk::Box,
     icons: &Icons,
     current: &str,
-    choices: &[(&str, &str)],
+    choices: &[(&str, &'static str)],
 ) -> Rc<RefCell<String>> {
     let selected = Rc::new(RefCell::new(current.to_owned()));
-    let group = adw::PreferencesGroup::builder().title("Icon").build();
+    let group = adw::PreferencesGroup::builder().title(tr("Icon")).build();
     let flow = gtk::FlowBox::builder()
         .selection_mode(gtk::SelectionMode::Single)
         .max_children_per_line(6)
@@ -76,7 +80,10 @@ fn icon_picker(
         let child = gtk::FlowBoxChild::new();
         child.set_child(Some(&icons.image(name, 28)));
         child.set_tooltip_text(Some(
-            choices.get(index).map(|(_, tip)| *tip).unwrap_or("Current"),
+            choices
+                .get(index)
+                .map(|(_, tip)| tr(tip))
+                .unwrap_or(tr("Current")),
         ));
         flow.insert(&child, -1);
         if name == current {
@@ -101,7 +108,7 @@ pub fn show_error(parent: &gtk::Window, heading: &str, message: &str) {
         .heading(heading)
         .body(message)
         .build();
-    dialog.add_response("ok", "OK");
+    dialog.add_response("ok", tr("OK"));
     dialog.set_close_response("ok");
     dialog.present(Some(parent));
 }
@@ -117,7 +124,7 @@ fn confirm(
         .heading(heading)
         .body(body)
         .build();
-    dialog.add_response("cancel", "Cancel");
+    dialog.add_response("cancel", tr("Cancel"));
     dialog.add_response("confirm", label);
     dialog.set_response_appearance("confirm", adw::ResponseAppearance::Destructive);
     dialog.set_default_response(Some("cancel"));
@@ -146,26 +153,26 @@ pub fn remove_source(
     {
         show_error(
             parent,
-            "Device still connected",
-            "Disconnect the device before removing its protected source row.",
+            tr("Device still connected"),
+            tr("Disconnect the device before removing its protected source row."),
         );
         return;
     }
     let consequence = if source.protected {
-        "If the device is plugged back in, the row is offered again."
+        tr("If the device is plugged back in, the row is offered again.")
     } else if source.kind == SourceKind::App {
-        "The bound application itself is not affected."
+        tr("The bound application itself is not affected.")
     } else {
-        "The capture device itself is not affected."
+        tr("The capture device itself is not affected.")
     };
     confirm(
         parent,
-        "Remove source?",
-        &format!(
-            "This deletes “{}” and its mix levels. {consequence}",
-            source.name
+        tr("Remove source?"),
+        &trf(
+            "This deletes “{source}” and its mix levels. {consequence}",
+            &[("source", &source.name), ("consequence", &consequence)],
         ),
-        "Remove",
+        tr("Remove"),
         AppCommand::RemoveSource { source: id.clone() },
         submit,
     );
@@ -177,19 +184,19 @@ pub fn remove_mix(parent: &gtk::Window, id: &MixId, snapshot: Arc<AppSnapshot>, 
     if snapshot.desired.mixes.len() <= 1 {
         show_error(
             parent,
-            "Cannot delete the last mix",
-            "OpenWave needs at least one mix.",
+            tr("Cannot delete the last mix"),
+            tr("OpenWave needs at least one mix."),
         );
         return;
     }
     confirm(
         parent,
-        "Delete mix?",
-        &format!(
-            "“{}” and its levels for every source are deleted, and the “{}” audio device disappears. Anything recording or listening to it — OBS, Discord — loses that input until it is pointed somewhere else.",
-            mix.name, mix.description
+        tr("Delete mix?"),
+        &trf(
+            "“{mix}” and its levels for every source are deleted, and the “{device}” audio device disappears. Anything recording or listening to it — OBS, Discord — loses that input until it is pointed somewhere else.",
+            &[("mix", &mix.name), ("device", &mix.description)],
         ),
-        "Delete",
+        tr("Delete"),
         AppCommand::RemoveMix { mix: id.clone() },
         submit,
     );
@@ -216,20 +223,20 @@ pub fn edit_mix(
 }
 fn mix_dialog(parent: &gtk::Window, mix: Option<Mix>, icons: Rc<Icons>, submit: Submit) {
     let title = if mix.is_some() {
-        "Rename Mix"
+        tr("Rename Mix")
     } else {
-        "Add Mix"
+        tr("Add Mix")
     };
     let (dialog, nav) = navigation_dialog(title, 460, 430);
     let (page, header, body) = page(title);
     cancel(&header, &dialog);
     let name = entry(
         &body,
-        "Name",
-        "Mix name",
+        tr("Name"),
+        tr("Mix name"),
         mix.as_ref().map(|m| m.name.as_str()).unwrap_or(""),
     );
-    body.append(&hint("The name is OpenWave's own label. The audio device other applications record from keeps the name it was created with, so renaming never breaks an OBS or Discord setup."));
+    body.append(&hint(tr("The name is OpenWave's own label. The audio device other applications record from keeps the name it was created with, so renaming never breaks an OBS or Discord setup.")));
     let icon = icon_picker(
         &body,
         &icons,
@@ -238,7 +245,14 @@ fn mix_dialog(parent: &gtk::Window, mix: Option<Mix>, icons: Rc<Icons>, submit: 
             .unwrap_or("audio-speakers-symbolic"),
         MIX_ICONS,
     );
-    let save = action(&header, if mix.is_some() { "Save" } else { "Add Mix" });
+    let save = action(
+        &header,
+        if mix.is_some() {
+            tr("Save")
+        } else {
+            tr("Add Mix")
+        },
+    );
     require_name(&name, &save);
     let weak = save.downgrade();
     name.connect_entry_activated(move |_| {
@@ -278,11 +292,11 @@ fn mix_dialog(parent: &gtk::Window, mix: Option<Mix>, icons: Rc<Icons>, submit: 
 }
 
 pub fn save_scene(parent: &gtk::Window, submit: Submit) {
-    let dialog = adw::AlertDialog::builder().heading("Save Scene As").body("Save the current source, mix and device levels. Effects and phantom power are not included.").build();
-    let name = adw::EntryRow::builder().title("Scene name").build();
+    let dialog = adw::AlertDialog::builder().heading(tr("Save Scene As")).body(tr("Save the current source, mix and device levels. Effects and phantom power are not included.")).build();
+    let name = adw::EntryRow::builder().title(tr("Scene name")).build();
     dialog.set_extra_child(Some(&name));
-    dialog.add_response("cancel", "Cancel");
-    dialog.add_response("save", "Save");
+    dialog.add_response("cancel", tr("Cancel"));
+    dialog.add_response("save", tr("Save"));
     dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
     dialog.set_response_enabled("save", false);
     dialog.set_close_response("cancel");
@@ -309,10 +323,10 @@ pub fn add_source(
     icons: Rc<Icons>,
     submit: Submit,
 ) {
-    let (dialog, nav) = navigation_dialog("Add Source", 480, 560);
-    let (page, header, body) = page("Add Source");
+    let (dialog, nav) = navigation_dialog(tr("Add Source"), 480, 560);
+    let (page, header, body) = page(tr("Add Source"));
     cancel(&header, &dialog);
-    body.append(&hint("What should this row carry into your mixes?"));
+    body.append(&hint(tr("What should this row carry into your mixes?")));
     let list = gtk::ListBox::builder()
         .selection_mode(gtk::SelectionMode::None)
         .build();
@@ -321,14 +335,14 @@ pub fn add_source(
     for (kind, title, subtitle, icon) in [
         (
             SourceKind::App,
-            "Application",
-            "Follows every stream an app plays, now and later",
+            tr("Application"),
+            tr("Follows every stream an app plays, now and later"),
             "applications-multimedia-symbolic",
         ),
         (
             SourceKind::Device,
-            "Capture Device",
-            "A microphone or line input, such as a headset mic",
+            tr("Capture Device"),
+            tr("A microphone or line input, such as a headset mic"),
             "audio-input-microphone-symbolic",
         ),
     ] {
@@ -369,7 +383,7 @@ pub fn edit_source(
     let Some(source) = snapshot.desired.sources.get(id).cloned() else {
         return;
     };
-    let (dialog, nav) = navigation_dialog("Edit Source", 480, 560);
+    let (dialog, nav) = navigation_dialog(tr("Edit Source"), 480, 560);
     source_config(&dialog, &nav, source, true, snapshot, icons, submit);
     dialog.present(Some(parent));
 }
@@ -382,12 +396,12 @@ fn source_picker(
     submit: Submit,
 ) {
     let (page, header, body) = page(if kind == SourceKind::Device {
-        "Pick Capture Device"
+        tr("Pick Capture Device")
     } else {
-        "Pick Application"
+        tr("Pick Application")
     });
-    body.append(&hint(if kind == SourceKind::Device { "Pick a microphone or line input. OpenWave mixes it into each mix at the level you set." }
-        else { "Pick an application that's currently playing audio, or enter one manually if it isn't running yet." }));
+    body.append(&hint(if kind == SourceKind::Device { tr("Pick a microphone or line input. OpenWave mixes it into each mix at the level you set.") }
+        else { tr("Pick an application that's currently playing audio, or enter one manually if it isn't running yet.") }));
     let list = gtk::ListBox::builder()
         .selection_mode(gtk::SelectionMode::Single)
         .build();
@@ -438,17 +452,17 @@ fn source_picker(
             choices.push(source);
         }
         let row = adw::ActionRow::builder()
-            .title("Enter manually…")
-            .subtitle("Bind an application that isn't running yet")
+            .title(tr("Enter manually…"))
+            .subtitle(tr("Bind an application that isn't running yet"))
             .build();
         row.add_prefix(&icons.image("document-edit-symbolic", 24));
         list.append(&row);
         choices.push(Source::new(String::new(), kind));
     }
     if choices.is_empty() {
-        body.append(&hint("No other capture devices. Connect a headset or microphone, then open this dialog again."));
+        body.append(&hint(tr("No other capture devices. Connect a headset or microphone, then open this dialog again.")));
     }
-    let next = action(&header, "Next");
+    let next = action(&header, tr("Next"));
     next.set_sensitive(false);
     let weak = next.downgrade();
     list.connect_row_selected(move |_, row| {
@@ -538,7 +552,7 @@ impl Bindings {
             let remove = gtk::Button::builder()
                 .icon_name("window-close-symbolic")
                 .valign(gtk::Align::Center)
-                .tooltip_text(format!("Stop matching {name}"))
+                .tooltip_text(trf("Stop matching {name}", &[("name", name)]))
                 .build();
             remove.add_css_class("flat");
             let name = name.clone();
@@ -565,19 +579,28 @@ fn source_config(
     submit: Submit,
 ) {
     let (page, header, body) = page(if editing {
-        "Edit Source"
+        tr("Edit Source")
     } else {
-        "Name and Icon"
+        tr("Name and Icon")
     });
     if editing {
         cancel(&header, dialog);
     }
-    let name = entry(&body, "Name", "Source name", &source.name);
-    let save = action(&header, if editing { "Save" } else { "Add Source" });
+    let name = entry(&body, tr("Name"), tr("Source name"), &source.name);
+    let save = action(
+        &header,
+        if editing {
+            tr("Save")
+        } else {
+            tr("Add Source")
+        },
+    );
     let bindings = if source.kind == SourceKind::App {
         let group = adw::PreferencesGroup::builder()
-            .title("Applications")
-            .description("Audio from any of these is gathered under this row's single fader.")
+            .title(tr("Applications"))
+            .description(tr(
+                "Audio from any of these is gathered under this row's single fader.",
+            ))
             .build();
         body.append(&group);
         let list = gtk::ListBox::builder()
@@ -585,12 +608,14 @@ fn source_config(
             .build();
         list.add_css_class("boxed-list");
         group.add(&list);
-        let pending = adw::EntryRow::builder().title("Add an application").build();
+        let pending = adw::EntryRow::builder()
+            .title(tr("Add an application"))
+            .build();
         group.add(&pending);
         let add = gtk::Button::builder()
             .icon_name("list-add-symbolic")
             .valign(gtk::Align::Center)
-            .tooltip_text("Add this name; separate several with commas")
+            .tooltip_text(tr("Add this name; separate several with commas"))
             .build();
         add.add_css_class("flat");
         pending.add_suffix(&add);
@@ -626,7 +651,7 @@ fn source_config(
             });
         }
         let running = gtk::MenuButton::builder()
-            .label("From running apps")
+            .label(tr("From running apps"))
             .halign(gtk::Align::Start)
             .build();
         running.add_css_class("flat");
@@ -642,7 +667,7 @@ fn source_config(
             .filter(|s| !s.is_empty())
             .collect();
         if names.is_empty() {
-            choices.append(&hint("Nothing is playing"));
+            choices.append(&hint(tr("Nothing is playing")));
         }
         for name in names {
             let button = gtk::Button::with_label(name);
@@ -664,20 +689,20 @@ fn source_config(
         Some(bindings)
     } else {
         let group = adw::PreferencesGroup::builder()
-            .title("Capture Device")
+            .title(tr("Capture Device"))
             .build();
         group.add(
             &adw::ActionRow::builder()
                 .title(&source.node_name)
-                .subtitle("The capture device this row is bound to")
+                .subtitle(tr("The capture device this row is bound to"))
                 .build(),
         );
         body.append(&group);
         require_name(&name, &save);
         None
     };
-    let group = entry(&body, "Group", "Group name", &source.group);
-    body.append(&hint("Sources sharing a group are mutually exclusive: unmuting one mutes the others. Leave blank for none."));
+    let group = entry(&body, tr("Group"), tr("Group name"), &source.group);
+    body.append(&hint(tr("Sources sharing a group are mutually exclusive: unmuting one mutes the others. Leave blank for none.")));
     let icon = icon_picker(&body, &icons, &source.icon_name, SOURCE_ICONS);
     let weak = dialog.downgrade();
     save.connect_clicked(move |_| {
@@ -752,6 +777,137 @@ mod tests {
         }
     }
 
+    fn device(id: &str, protected: bool) -> Source {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "kind": "device", "name": id, "icon_name": "audio-input-microphone-symbolic",
+            "match_app_names": [], "node_name": format!("alsa_input.{id}"),
+            "level": 1.0, "muted": false, "protected": protected, "group": ""
+        }))
+        .unwrap()
+    }
+    fn with_sources(base: &AppSnapshot, sources: &[Source]) -> AppSnapshot {
+        let mut snapshot = base.clone();
+        let mut desired = (*snapshot.desired).clone();
+        for source in sources {
+            desired.sources.insert(source.id.clone(), source.clone());
+        }
+        snapshot.desired = Arc::new(desired);
+        snapshot
+    }
+    /// The dialog a step opened on top of the earlier ones. Tests never wait
+    /// for a dialog to close: libadwaita 1.5 keeps a closed dialog listed as
+    /// visible on a virtual display.
+    fn newest(window: &adw::Window, shown: &mut Option<adw::Dialog>, what: &str) -> adw::Dialog {
+        while glib::MainContext::default().iteration(false) {}
+        let top = window.visible_dialog();
+        assert!(top.is_some() && top != *shown, "{what} did not open");
+        *shown = top.clone();
+        top.unwrap()
+    }
+    /// The heading and body of the alert a step opened.
+    fn alert(window: &adw::Window, shown: &mut Option<adw::Dialog>) -> (String, String) {
+        let dialog = newest(window, shown, "alert")
+            .downcast::<adw::AlertDialog>()
+            .unwrap();
+        (
+            dialog.heading().unwrap_or_default().to_string(),
+            dialog.body().to_string(),
+        )
+    }
+
+    #[test]
+    #[ignore = "requires the isolated installed GTK test runner"]
+    fn removal_and_device_dialogs_explain_each_case() {
+        crate::ui::test_support::init_gtk();
+        let rig = Rig::new(serde_json::json!({}), vec![]);
+        let window = adw::Window::new();
+        window.present();
+        let parent = window.upcast_ref::<gtk::Window>();
+        let mut shown = None;
+        let (kept, plain) = (device("kept", true), device("plain", false));
+        let mut connected = with_sources(&rig.snapshot(), &[kept.clone(), plain.clone()]);
+        connected.captures = Arc::new(vec![CaptureSnapshot {
+            identity: NodeIdentity {
+                server_cookie: 1,
+                object_serial: "9".into(),
+            },
+            node_id: 9,
+            node_name: kept.node_name.clone(),
+            name: "Kept".into(),
+            muted: Observation::Known(false),
+            channels: Some(1),
+            properties: Default::default(),
+        }]);
+        remove_source(
+            parent,
+            &kept.id,
+            Arc::new(connected.clone()),
+            rig.submitter(),
+        );
+        assert_eq!(alert(&window, &mut shown).0, tr("Device still connected"));
+
+        let mut unplugged = connected.clone();
+        unplugged.captures = Arc::default();
+        let unplugged = Arc::new(unplugged);
+        remove_source(parent, &kept.id, unplugged.clone(), rig.submitter());
+        assert!(alert(&window, &mut shown).1.contains(tr(
+            "If the device is plugged back in, the row is offered again."
+        )));
+        remove_source(parent, &plain.id, unplugged.clone(), rig.submitter());
+        assert!(
+            alert(&window, &mut shown)
+                .1
+                .contains(tr("The capture device itself is not affected."))
+        );
+
+        let mut single = (*rig.snapshot()).clone();
+        let mut desired = (*single.desired).clone();
+        desired.mixes.retain(|id, _| id.as_str() == "personal");
+        single.desired = Arc::new(desired);
+        let personal = MixId::new("personal").unwrap();
+        remove_mix(parent, &personal, Arc::new(single), rig.submitter());
+        assert_eq!(
+            alert(&window, &mut shown).0,
+            tr("Cannot delete the last mix")
+        );
+
+        save_scene(parent, rig.submitter());
+        assert_eq!(alert(&window, &mut shown).0, tr("Save Scene As"));
+
+        // A device source shows the capture it is bound to.
+        edit_source(parent, &plain.id, unplugged, icons(), rig.submitter());
+        let dialog = newest(&window, &mut shown, "Edit Source");
+        let bound = descendants::<adw::ActionRow>(&dialog)
+            .into_iter()
+            .find(|row| row.title() == plain.node_name)
+            .expect("bound capture row");
+        assert_eq!(
+            bound.subtitle().as_deref(),
+            Some(tr("The capture device this row is bound to"))
+        );
+
+        // With no captures, picking a device explains how to get one.
+        add_source(parent, rig.snapshot(), icons(), rig.submitter());
+        let dialog = newest(&window, &mut shown, "Add Source");
+        let nav = dialog
+            .child()
+            .unwrap()
+            .downcast::<adw::NavigationView>()
+            .unwrap();
+        descendants::<adw::ActionRow>(&nav.visible_page().unwrap())
+            .into_iter()
+            .find(|row| row.title() == tr("Capture Device"))
+            .unwrap()
+            .emit_by_name::<()>("activated", &[]);
+        let page = nav.visible_page().unwrap();
+        assert_eq!(page.title(), tr("Pick Capture Device"));
+        assert!(descendants::<gtk::Label>(&page).iter().any(|label| {
+            label.label()
+                == tr("No other capture devices. Connect a headset or microphone, then open this dialog again.")
+        }));
+        window.destroy();
+    }
+
     #[test]
     #[ignore = "requires the isolated installed GTK test runner"]
     fn manual_pending_binding_creates_named_application() {
@@ -774,19 +930,19 @@ mod tests {
         let page = nav.visible_page().unwrap();
         let application = descendants::<adw::ActionRow>(&page)
             .into_iter()
-            .find(|row| row.title() == "Application")
+            .find(|row| row.title() == tr("Application"))
             .unwrap();
         application.emit_by_name::<()>("activated", &[]);
         let page = nav.visible_page().unwrap();
         let manual = descendants::<adw::ActionRow>(&page)
             .into_iter()
-            .find(|row| row.title() == "Enter manually…")
+            .find(|row| row.title() == tr("Enter manually…"))
             .unwrap();
         let list = manual.parent().unwrap().downcast::<gtk::ListBox>().unwrap();
         list.select_row(Some(&manual));
         let next = descendants::<gtk::Button>(&page)
             .into_iter()
-            .find(|button| button.label().as_deref() == Some("Next"))
+            .find(|button| button.label().as_deref() == Some(tr("Next")))
             .unwrap();
         assert!(next.is_sensitive());
         next.emit_clicked();
@@ -794,17 +950,17 @@ mod tests {
         let entries = descendants::<adw::EntryRow>(&page);
         let name = entries
             .iter()
-            .find(|row| row.title() == "Source name")
+            .find(|row| row.title() == tr("Source name"))
             .unwrap();
         let pending = entries
             .iter()
-            .find(|row| row.title() == "Add an application")
+            .find(|row| row.title() == tr("Add an application"))
             .unwrap();
         assert!(name.text().is_empty());
         pending.set_text(" , Player, player-bin, Player, ");
         let save = descendants::<gtk::Button>(&page)
             .into_iter()
-            .find(|button| button.label().as_deref() == Some("Add Source"))
+            .find(|button| button.label().as_deref() == Some(tr("Add Source")))
             .unwrap();
         assert!(
             save.is_sensitive(),
@@ -846,15 +1002,15 @@ mod tests {
         let entries = descendants::<adw::EntryRow>(&page);
         let name = entries
             .iter()
-            .find(|row| row.title() == "Source name")
+            .find(|row| row.title() == tr("Source name"))
             .unwrap();
         let pending = entries
             .iter()
-            .find(|row| row.title() == "Add an application")
+            .find(|row| row.title() == tr("Add an application"))
             .unwrap();
         let save = descendants::<gtk::Button>(&page)
             .into_iter()
-            .find(|button| button.label().as_deref() == Some("Add Source"))
+            .find(|button| button.label().as_deref() == Some(tr("Add Source")))
             .unwrap();
         assert!(!save.is_sensitive());
         name.set_text(" \t ");
@@ -914,11 +1070,14 @@ mod tests {
         let buttons = descendants::<gtk::Button>(&page);
         let remove = buttons
             .iter()
-            .find(|button| button.tooltip_text().as_deref() == Some("Stop matching Player"))
+            .find(|button| {
+                button.tooltip_text().as_deref()
+                    == Some(&trf("Stop matching {name}", &[("name", &"Player")]))
+            })
             .unwrap();
         let save = buttons
             .iter()
-            .find(|button| button.label().as_deref() == Some("Save"))
+            .find(|button| button.label().as_deref() == Some(tr("Save")))
             .unwrap();
         remove.emit_clicked();
         assert!(

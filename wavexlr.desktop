@@ -1,6 +1,7 @@
 [Desktop Entry]
 Name=OpenWave
 Comment=Elgato Wave Control for Linux
+Comment[de]=Elgato-Wave-Steuerung für Linux
 Exec=openwave
 Icon=openwave
 Type=Application

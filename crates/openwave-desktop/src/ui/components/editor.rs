@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use adw::prelude::*;
 
 pub(crate) fn navigation_dialog(
@@ -38,7 +39,7 @@ pub(crate) fn page(title: &str) -> (adw::NavigationPage, adw::HeaderBar, gtk::Bo
 }
 
 pub(crate) fn cancel(header: &adw::HeaderBar, dialog: &adw::Dialog) {
-    let button = gtk::Button::with_label("Cancel");
+    let button = gtk::Button::with_label(tr("Cancel"));
     let weak = dialog.downgrade();
     button.connect_clicked(move |_| {
         if let Some(dialog) = weak.upgrade() {
