@@ -861,6 +861,19 @@ mod tests {
                 backend.dispatch(BackendCommand::Rescan).unwrap_err().code,
                 ErrorCode::Frozen
             );
+            let unit = UnitId {
+                profile: openwave_core::profiles::ProfileId::WaveXlr,
+                bus: 5,
+                address: 2,
+                incarnation: 1,
+            };
+            assert_eq!(
+                backend
+                    .dispatch(BackendCommand::ResetDevice(unit))
+                    .unwrap_err()
+                    .code,
+                ErrorCode::Frozen
+            );
         }
     }
 

@@ -1,5 +1,13 @@
-use openwave_runtime::audio::{PinAction, PinStatus, PinWatch, aggregate_status, capture_nodes};
+use openwave_core::model::{NodeIdentity, OperationError};
+use openwave_runtime::{
+    audio::{
+        CaptureNode, PinAction, PinStatus, PinWatch, aggregate_status, capture_nodes,
+        reset_silent_pin,
+    },
+    usb_reset::ResetOutcome,
+};
 use serde_json::{Value, json};
+use std::cell::RefCell;
 use std::time::{Duration, Instant};
 fn at(start: Instant, seconds: u64) -> Instant {
     start + Duration::from_secs(seconds)
@@ -78,6 +86,74 @@ fn usb_reset_follows_a_failed_recycle_once_per_silence_incident() {
     watch.bytes(at(now, 262), false);
     watch.step(at(now, 262), true, true, Some(false));
     assert!(watch.take_usb_reset(at(now, 262)));
+}
+fn silent_after_recycle(now: Instant) -> PinWatch {
+    let mut watch = PinWatch::new(now);
+    watch.bytes(at(now, 30), false);
+    watch.step(at(now, 30), true, true, Some(false));
+    watch.restarted(at(now, 31));
+    watch.bytes(at(now, 61), false);
+    watch.step(at(now, 61), true, true, Some(false));
+    watch
+}
+fn wave(card: Option<u32>) -> CaptureNode {
+    CaptureNode {
+        name: "alsa_input.usb-Elgato_Systems_Elgato_Wave_XLR_ABC-00.mono".into(),
+        identity: NodeIdentity {
+            server_cookie: 1,
+            object_serial: "101".into(),
+        },
+        muted: Some(false),
+        card,
+    }
+}
+#[test]
+fn silent_pin_resets_its_card_once_and_only_when_allowed() {
+    let now = Instant::now();
+    let cards = RefCell::new(Vec::new());
+    let reset = |card| {
+        cards.borrow_mut().push(card);
+        Ok(ResetOutcome::Reset)
+    };
+    let mut watch = silent_after_recycle(now);
+    let node = wave(Some(4));
+    assert!(reset_silent_pin(&mut watch, &node, at(now, 61), &|| false, &reset).is_none());
+    assert!(cards.borrow().is_empty(), "disabled means no reset");
+    assert!(matches!(
+        reset_silent_pin(&mut watch, &node, at(now, 61), &|| true, &reset),
+        Some(Ok(ResetOutcome::Reset))
+    ));
+    assert_eq!(*cards.borrow(), vec![4]);
+    assert!(
+        reset_silent_pin(&mut watch, &node, at(now, 90), &|| true, &reset).is_none(),
+        "one reset per incident"
+    );
+    let mut healthy = PinWatch::new(now);
+    assert!(reset_silent_pin(&mut healthy, &node, now, &|| true, &reset).is_none());
+    assert_eq!(cards.borrow().len(), 1);
+}
+#[test]
+fn silent_pin_reports_every_reset_outcome() {
+    let now = Instant::now();
+    let mut watch = silent_after_recycle(now);
+    assert!(matches!(
+        reset_silent_pin(&mut watch, &wave(None), at(now, 61), &|| true, &|_| {
+            unreachable!("no card, no reset")
+        }),
+        Some(Err(_))
+    ));
+    for outcome in [
+        Ok(ResetOutcome::Delegated),
+        Ok(ResetOutcome::Muted),
+        Err(OperationError::unavailable("gone")),
+    ] {
+        let mut watch = silent_after_recycle(now);
+        let expected = outcome.clone();
+        let result = reset_silent_pin(&mut watch, &wave(Some(4)), at(now, 61), &|| true, &|_| {
+            outcome.clone()
+        });
+        assert_eq!(result, Some(expected));
+    }
 }
 #[test]
 fn muted_capture_never_authorizes_usb_reset() {

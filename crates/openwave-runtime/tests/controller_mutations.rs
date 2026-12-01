@@ -542,6 +542,24 @@ fn resets(f: &Rig) -> Vec<UnitId> {
 }
 
 #[test]
+fn silent_reset_preference_round_trips_through_the_controller() {
+    let mut f = Rig::new(json!({}), json!({}), None);
+    assert!(!f.handle.snapshot().preferences.usb_reset_on_silence);
+    for enabled in [true, false] {
+        f.apply(AppCommand::SetPreferences {
+            changes: PreferencesEdit {
+                usb_reset_on_silence: Some(enabled),
+                ..PreferencesEdit::default()
+            },
+        });
+        assert_eq!(
+            f.handle.snapshot().preferences.usb_reset_on_silence,
+            enabled
+        );
+    }
+}
+
+#[test]
 fn automatic_reset_requires_a_known_unmuted_unit() {
     let mut f = Rig::new(json!({}), json!({}), None);
     let muted = unit(1, "A", true);
