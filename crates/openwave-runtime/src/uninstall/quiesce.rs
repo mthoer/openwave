@@ -13,8 +13,18 @@ fn error(message: impl Into<String>) -> OperationError {
     OperationError::new(ErrorCode::Identity, message)
 }
 pub(super) fn request_app_stop(identity: &Path) -> Result<()> {
-    let Some(address) = std::env::var_os("DBUS_SESSION_BUS_ADDRESS").filter(|s| !s.is_empty())
-    else {
+    request_app_stop_at(
+        std::env::var_os("DBUS_SESSION_BUS_ADDRESS").as_deref(),
+        identity,
+        Duration::from_secs(30),
+    )
+}
+fn request_app_stop_at(
+    address: Option<&std::ffi::OsStr>,
+    identity: &Path,
+    drain: Duration,
+) -> Result<()> {
+    let Some(address) = address.filter(|s| !s.is_empty()) else {
         return Ok(());
     };
     let address = address
@@ -90,7 +100,7 @@ pub(super) fn request_app_stop(identity: &Path) -> Result<()> {
                 "Close the matching OpenWave window and tray before removal: {e}"
             ))
         })?;
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + drain;
     loop {
         match owner()? {
             None => return Ok(()),
@@ -1287,5 +1297,307 @@ mod caller_tests {
                 .unwrap()
                 .contains(&independent.0.id())
         );
+    }
+}
+
+#[cfg(test)]
+mod drain_tests {
+    use super::*;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    };
+
+    const GUI: &str = "com.github.openwave";
+
+    struct PrivateBus(std::process::Child, String);
+    impl PrivateBus {
+        fn start() -> Option<Self> {
+            use std::io::BufRead;
+            let mut child = Command::new("dbus-daemon")
+                .args(["--session", "--nofork", "--print-address=1"])
+                .stdout(Stdio::piped())
+                .spawn()
+                .ok()?;
+            let mut address = String::new();
+            io::BufReader::new(child.stdout.take()?)
+                .read_line(&mut address)
+                .ok()?;
+            Some(Self(child, address.trim().into()))
+        }
+    }
+    impl Drop for PrivateBus {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    fn connect(address: &str) -> gio::DBusConnection {
+        gio::DBusConnection::for_address_sync(
+            address,
+            gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
+                | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
+            None,
+            gio::Cancellable::NONE,
+        )
+        .unwrap()
+    }
+    fn bus(connection: &gio::DBusConnection, method: &str, flags: Option<u32>) {
+        let parameters = match flags {
+            Some(flags) => (GUI, flags).to_variant(),
+            None => (GUI,).to_variant(),
+        };
+        connection
+            .call_sync(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                method,
+                Some(&parameters),
+                None,
+                gio::DBusCallFlags::NONE,
+                2000,
+                gio::Cancellable::NONE,
+            )
+            .unwrap();
+    }
+
+    #[derive(Clone, Copy)]
+    enum Activate {
+        Accept,
+        Refuse,
+        /// Another process takes over the name while the first one drains.
+        HandOver,
+    }
+    /// One Describe answer; `release` gives up the name before answering.
+    struct Answer {
+        release: bool,
+        reply: Option<&'static str>,
+    }
+    fn state(text: &'static str) -> Answer {
+        Answer {
+            release: false,
+            reply: Some(text),
+        }
+    }
+
+    /// A GUI that owns the application name and answers the drain protocol.
+    fn gui(
+        address: &str,
+        activate: Activate,
+        describe_out: &[&str],
+        answers: Vec<Answer>,
+    ) -> (Arc<AtomicBool>, thread::JoinHandle<()>) {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (ready, started) = mpsc::channel();
+        let outs: String = describe_out
+            .iter()
+            .map(|t| format!(r#"<arg type="{t}" direction="out"/>"#))
+            .collect();
+        let xml = format!(
+            r#"<node><interface name="org.gtk.Actions">
+<method name="Activate"><arg type="s" direction="in"/><arg type="av" direction="in"/><arg type="a{{sv}}" direction="in"/></method>
+<method name="Describe"><arg type="s" direction="in"/>{outs}</method>
+</interface></node>"#
+        );
+        let (address, halt) = (address.to_owned(), stop.clone());
+        let worker = thread::spawn(move || {
+            let context = glib::MainContext::new();
+            context
+                .with_thread_default(|| {
+                    let connection = connect(&address);
+                    let successor = connect(&address);
+                    let info = gio::DBusNodeInfo::for_xml(&xml)
+                        .unwrap()
+                        .lookup_interface("org.gtk.Actions")
+                        .unwrap();
+                    let answers = std::cell::RefCell::new(answers.into_iter());
+                    let (owner, closing) = (connection.clone(), successor.clone());
+                    let _object = connection
+                        .register_object("/com/github/openwave", &info)
+                        .method_call(move |_, _, _, _, method, _, invocation| {
+                            if method == "Activate" {
+                                match activate {
+                                    Activate::Refuse => invocation.return_dbus_error(
+                                        "org.freedesktop.DBus.Error.AccessDenied",
+                                        "busy",
+                                    ),
+                                    Activate::HandOver => {
+                                        bus(&successor, "RequestName", Some(2));
+                                        invocation.return_value(None);
+                                    }
+                                    Activate::Accept => invocation.return_value(None),
+                                }
+                                return;
+                            }
+                            let Some(answer) = answers.borrow_mut().next() else {
+                                invocation.return_value(Some(
+                                    &glib::Variant::parse(None, "((true, @g '', [<'stopping'>]),)")
+                                        .unwrap(),
+                                ));
+                                return;
+                            };
+                            if answer.release {
+                                bus(&owner, "ReleaseName", None);
+                            }
+                            match answer.reply {
+                                Some(text) => invocation
+                                    .return_value(Some(&glib::Variant::parse(None, text).unwrap())),
+                                None => invocation
+                                    .return_dbus_error("org.freedesktop.DBus.Error.Failed", "gone"),
+                            }
+                        })
+                        .build()
+                        .unwrap();
+                    // Allow replacement so a successor can take over.
+                    bus(&connection, "RequestName", Some(1));
+                    ready.send(()).unwrap();
+                    while !halt.load(Ordering::Relaxed) {
+                        while context.iteration(false) {}
+                        thread::sleep(Duration::from_millis(2));
+                    }
+                    // The handler keeps both connections alive; close them so
+                    // the next GUI can own the name.
+                    for connection in [&connection, &closing] {
+                        let _ = connection.close_sync(gio::Cancellable::NONE);
+                    }
+                })
+                .unwrap();
+        });
+        started.recv().unwrap();
+        (stop, worker)
+    }
+
+    const DESCRIPTION: &[&str] = &["(bgav)"];
+
+    fn drain(
+        bus: &PrivateBus,
+        activate: Activate,
+        describe_out: &[&str],
+        answers: Vec<Answer>,
+        within: Duration,
+    ) -> Result<()> {
+        let (stop, worker) = gui(&bus.1, activate, describe_out, answers);
+        let result = request_app_stop_at(
+            Some(std::ffi::OsStr::new(&bus.1)),
+            Path::new("/opt/openwave"),
+            within,
+        );
+        stop.store(true, Ordering::Relaxed);
+        worker.join().unwrap();
+        result
+    }
+    fn message(result: Result<()>) -> String {
+        result.unwrap_err().message
+    }
+
+    #[test]
+    fn sessions_without_a_safe_reachable_bus_are_handled_first() {
+        let stop = |address: &[u8]| {
+            request_app_stop_at(
+                Some(std::ffi::OsStr::from_bytes(address)),
+                Path::new("/opt/openwave"),
+                Duration::ZERO,
+            )
+        };
+        assert!(request_app_stop_at(None, Path::new("/"), Duration::ZERO).is_ok());
+        assert!(stop(b"").is_ok(), "an empty address means no session bus");
+        assert_eq!(message(stop(b"\xff")), "Session bus address is not UTF-8");
+        assert_eq!(
+            message(stop(b"autolaunch:")),
+            "Refusing autolaunch-capable session bus address"
+        );
+        assert!(
+            message(stop(b"unix:path=/nonexistent/openwave-bus"))
+                .starts_with("Cannot inspect existing GUI session")
+        );
+    }
+
+    #[test]
+    fn a_running_gui_is_asked_to_drain_and_followed_until_it_leaves() {
+        let Some(bus) = PrivateBus::start() else {
+            eprintln!("dbus-daemon is unavailable; skipping");
+            return;
+        };
+        let within = Duration::from_secs(10);
+        let session = Some(std::ffi::OsStr::new(&bus.1));
+        assert!(request_app_stop_at(session, Path::new("/opt/openwave"), within).is_ok());
+
+        let idle = "((true, @g '', [<'idle'>]),)";
+        let leaves = |reply| Answer {
+            release: true,
+            reply,
+        };
+        let answers = vec![
+            state("((true, @g '', [<'stopping'>]),)"),
+            leaves(Some(idle)),
+        ];
+        assert!(drain(&bus, Activate::Accept, DESCRIPTION, answers, within).is_ok());
+        assert!(
+            drain(
+                &bus,
+                Activate::Accept,
+                DESCRIPTION,
+                vec![leaves(None)],
+                within
+            )
+            .is_ok()
+        );
+
+        let failing =
+            |answer: Answer| drain(&bus, Activate::Accept, DESCRIPTION, vec![answer], within);
+        assert_eq!(
+            message(failing(state("((true, @g '', [<'error:still saving'>]),)"))),
+            "still saving"
+        );
+        assert_eq!(
+            message(failing(state("((true, @g '', [<'paused'>]),)"))),
+            "Unknown prepare-uninstall state"
+        );
+        assert_eq!(
+            message(failing(state("((true, @g '', [<7>]),)"))),
+            "Invalid prepare-uninstall state"
+        );
+        assert_eq!(
+            message(failing(state("((true, @g '', @av []),)"))),
+            "Missing prepare-uninstall state"
+        );
+        assert!(
+            message(failing(Answer {
+                release: false,
+                reply: None
+            }))
+            .starts_with("GUI drain status unavailable")
+        );
+        let shape = |out: &[&str], reply| {
+            message(drain(
+                &bus,
+                Activate::Accept,
+                out,
+                vec![state(reply)],
+                within,
+            ))
+        };
+        assert_eq!(
+            shape(&["(bg)"], "((true, @g ''),)"),
+            "Malformed prepare-uninstall action description"
+        );
+        assert_eq!(
+            shape(&["b", "g", "av"], "(true, @g '', @av [])"),
+            "Malformed prepare-uninstall action description"
+        );
+
+        assert!(
+            message(drain(&bus, Activate::Refuse, DESCRIPTION, vec![], within))
+                .starts_with("Close the matching OpenWave window and tray before removal")
+        );
+        assert_eq!(
+            message(drain(&bus, Activate::HandOver, DESCRIPTION, vec![], within)),
+            "GUI owner changed during drain; close the new owner before retry"
+        );
+        let slow = drain(&bus, Activate::Accept, DESCRIPTION, vec![], Duration::ZERO).unwrap_err();
+        assert_eq!(slow.code, ErrorCode::Busy);
     }
 }
