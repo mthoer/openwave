@@ -775,6 +775,371 @@ pub(super) fn as_login_user(helper: &Path, snapshot: &InstallationSnapshot) -> R
 }
 
 #[cfg(test)]
+mod legacy_service_tests {
+    use super::*;
+    use std::{
+        os::unix::{fs::symlink, process::ExitStatusExt},
+        process::{ExitStatus, Output},
+        sync::{Arc, Mutex},
+    };
+
+    /// systemctl/sv stand-in with a scripted unit observation.
+    #[derive(Default)]
+    struct Manager {
+        available: &'static str,
+        show: Mutex<String>,
+        /// What `--value` reports after a stop.
+        settled: Mutex<String>,
+        /// Whether a stop also updates the full observation.
+        stop_settles_show: bool,
+        owned_by_package: bool,
+        calls: Mutex<Vec<Vec<String>>>,
+    }
+    impl service::HostCommands for Manager {
+        fn available(&self, program: &str) -> bool {
+            program == self.available
+        }
+        fn run(&self, _: &str, args: &[String], _: Duration) -> Result<Output> {
+            self.calls.lock().unwrap().push(args.to_vec());
+            let stdout = if args.iter().any(|a| a == "--value") {
+                self.settled.lock().unwrap().clone()
+            } else if args.iter().any(|a| a == "show") {
+                self.show.lock().unwrap().clone()
+            } else {
+                if args.iter().any(|a| a == "stop") && self.stop_settles_show {
+                    let mut show = self.show.lock().unwrap();
+                    *show = show.replace("ActiveState=active", "ActiveState=inactive");
+                }
+                String::new()
+            };
+            Ok(Output {
+                status: ExitStatus::from_raw(0),
+                stdout: stdout.into_bytes(),
+                stderr: Vec::new(),
+            })
+        }
+        fn package_owner(&self, _: &[PathBuf]) -> Result<Option<InstallMethod>> {
+            Ok(self.owned_by_package.then_some(InstallMethod::Rpm))
+        }
+    }
+    impl Manager {
+        fn ran(&self, verb: &str) -> bool {
+            self.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|call| call.iter().any(|a| a == verb))
+        }
+    }
+
+    struct Legacy {
+        root: tempfile::TempDir,
+        snapshot: InstallationSnapshot,
+        host: HostContext,
+        manager: Arc<Manager>,
+    }
+    impl Legacy {
+        fn new(manager: Manager) -> Self {
+            // Removal refuses world-writable ancestors such as /tmp.
+            let build = std::env::current_exe().unwrap();
+            let root = tempfile::tempdir_in(build.parent().unwrap()).unwrap();
+            let base = root.path();
+            let manager = Arc::new(manager);
+            let snapshot = InstallationSnapshot {
+                format: InstallationFormat::PythonLegacy,
+                method: InstallMethod::Manual,
+                prefix: base.join("prefix"),
+                module_dir: Some(base.join("prefix/lib/wavexlr")),
+                receipt: None,
+                files: vec![],
+                directories: vec![],
+                identities: vec![],
+            };
+            let host = HostContext {
+                home: base.join("home"),
+                config_home: base.join("config"),
+                data_home: base.join("data"),
+                udev_directory: base.join("udev"),
+                runit_link: base.join("runit/service/wavexlr-audio"),
+                runit_definition: base.join("runit/sv/wavexlr-audio"),
+                username: "fixture".into(),
+                uid: 1000,
+                durable_bins: vec![],
+                sandboxed: false,
+                commands: manager.clone(),
+            };
+            Self {
+                root,
+                snapshot,
+                host,
+                manager,
+            }
+        }
+        fn daemon(&self) -> String {
+            self.snapshot
+                .prefix
+                .join("bin/openwave-daemon")
+                .display()
+                .to_string()
+        }
+        fn local_unit(&self) -> PathBuf {
+            self.host.config_home.join("systemd/user/openwave.service")
+        }
+        /// Writes a unit file and has systemctl report it as loaded.
+        fn unit(&self, fragment: &Path, service: &str, active: &str) {
+            fs::create_dir_all(fragment.parent().unwrap()).unwrap();
+            fs::write(
+                fragment,
+                format!("[Unit]\nDescription=x\n[Service]\n{service}\n"),
+            )
+            .unwrap();
+            let daemon = self.daemon();
+            *self.manager.show.lock().unwrap() = format!(
+                "LoadState=loaded\nActiveState={active}\nUnitFileState=enabled\nFragmentPath={}\n\
+                 ExecStart={{ path={daemon} ; argv[]={daemon} ; ignore_errors=no }}\nWorkingDirectory=\n",
+                fragment.display()
+            );
+        }
+        fn run_script(&self, script: &str) {
+            let definition = &self.host.runit_definition;
+            fs::create_dir_all(definition).unwrap();
+            fs::write(definition.join("run"), script).unwrap();
+        }
+        fn link(&self, target: &Path) {
+            fs::create_dir_all(self.host.runit_link.parent().unwrap()).unwrap();
+            symlink(target, &self.host.runit_link).unwrap();
+        }
+    }
+    fn systemd() -> Manager {
+        Manager {
+            available: "systemctl",
+            settled: Mutex::new("inactive\n".into()),
+            stop_settles_show: true,
+            ..Manager::default()
+        }
+    }
+    fn runit() -> Manager {
+        Manager {
+            available: "sv",
+            ..Manager::default()
+        }
+    }
+    fn message(result: Result<()>) -> String {
+        result.unwrap_err().message
+    }
+
+    #[test]
+    fn systemd_units_are_stopped_only_when_they_run_this_installation() {
+        let legacy = Legacy::new(systemd());
+        let (snapshot, host) = (&legacy.snapshot, &legacy.host);
+        let check = || legacy_service(snapshot, host, false);
+        *legacy.manager.show.lock().unwrap() = "LoadState=not-found\n".into();
+        assert!(check().is_ok(), "no unit, nothing to stop");
+        fs::create_dir_all(legacy.local_unit().parent().unwrap()).unwrap();
+        fs::write(legacy.local_unit(), "").unwrap();
+        assert_eq!(
+            message(check()),
+            "Local legacy service has unknown effective identity"
+        );
+
+        let fragment = legacy.local_unit();
+        let start = format!("ExecStart={}", legacy.daemon());
+        legacy.unit(&fragment, &start, "active");
+        {
+            let mut show = legacy.manager.show.lock().unwrap();
+            *show = show.replace("LoadState=loaded", "LoadState=masked");
+        }
+        assert_eq!(message(check()), "Legacy service is not inspectable");
+        legacy.unit(&fragment, &start, "active");
+        {
+            let mut show = legacy.manager.show.lock().unwrap();
+            *show = show.replace(
+                &format!("FragmentPath={}", fragment.display()),
+                "FragmentPath=",
+            );
+        }
+        assert_eq!(message(check()), "Missing legacy service fragment identity");
+        legacy.unit(
+            &fragment,
+            &format!("{start}\nExecStartPre=/bin/true"),
+            "active",
+        );
+        assert_eq!(
+            message(check()),
+            "Legacy service contains unproven executable directives"
+        );
+        legacy.unit(&fragment, "Restart=always", "active");
+        assert_eq!(message(check()), "Missing legacy ExecStart");
+        legacy.unit(&fragment, "ExecStart=/usr/bin/other-daemon", "active");
+        assert_eq!(
+            message(check()),
+            "Capture service belongs to another or unproven installation; preserved"
+        );
+
+        legacy.unit(&fragment, &start, "active");
+        assert!(check().is_ok());
+        assert!(!legacy.manager.ran("stop"), "inspection never stops");
+        assert!(legacy_service(snapshot, host, true).is_ok());
+        assert!(legacy.manager.ran("stop"));
+        *legacy.manager.settled.lock().unwrap() = "active\n".into();
+        let stuck = legacy_service(snapshot, host, true).unwrap_err();
+        assert_eq!(
+            (stuck.code, stuck.message.as_str()),
+            (ErrorCode::Busy, "Legacy service did not stop")
+        );
+
+        let mut sandboxed = Legacy::new(systemd());
+        sandboxed.host.sandboxed = true;
+        let refused = legacy_service(&sandboxed.snapshot, &sandboxed.host, false).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Unsupported);
+    }
+
+    #[test]
+    fn only_an_unchanged_local_legacy_unit_is_disabled_and_removed() {
+        let legacy = Legacy::new(systemd());
+        let start = format!("ExecStart={}", legacy.daemon());
+        *legacy.manager.show.lock().unwrap() = "LoadState=not-found\n".into();
+        assert!(remove_legacy_service(&legacy.snapshot, &legacy.host).is_ok());
+
+        // A unit outside the user's own configuration is stopped but kept.
+        let vendor = legacy.root.path().join("vendor/openwave.service");
+        legacy.unit(&vendor, &start, "active");
+        assert!(remove_legacy_service(&legacy.snapshot, &legacy.host).is_ok());
+        assert!(vendor.is_file() && !legacy.manager.ran("disable"));
+
+        legacy.unit(&legacy.local_unit(), &start, "active");
+        remove_legacy_service(&legacy.snapshot, &legacy.host).unwrap();
+        assert!(!legacy.local_unit().exists());
+        assert!(legacy.manager.ran("disable") && legacy.manager.ran("daemon-reload"));
+
+        let packaged = Legacy::new(Manager {
+            owned_by_package: true,
+            ..systemd()
+        });
+        let start = format!("ExecStart={}", packaged.daemon());
+        packaged.unit(&packaged.local_unit(), &start, "active");
+        remove_legacy_service(&packaged.snapshot, &packaged.host).unwrap();
+        assert!(packaged.local_unit().is_file(), "package files stay");
+
+        let lingering = Legacy::new(Manager {
+            stop_settles_show: false,
+            ..systemd()
+        });
+        let start = format!("ExecStart={}", lingering.daemon());
+        lingering.unit(&lingering.local_unit(), &start, "active");
+        let busy = remove_legacy_service(&lingering.snapshot, &lingering.host).unwrap_err();
+        assert_eq!(busy.message, "Legacy capture service has not stopped");
+    }
+
+    #[test]
+    fn runit_services_must_run_this_daemon_as_this_user() {
+        let legacy = Legacy::new(runit());
+        let (snapshot, host) = (&legacy.snapshot, &legacy.host);
+        assert!(
+            legacy_service(snapshot, host, true).is_ok(),
+            "no activation link"
+        );
+        let foreign = legacy.root.path().join("runit/sv/other");
+        fs::create_dir_all(&foreign).unwrap();
+        fs::create_dir_all(&host.runit_definition).unwrap();
+        legacy.link(&foreign);
+        assert_eq!(
+            message(legacy_service(snapshot, host, false)),
+            "Foreign runit activation target"
+        );
+        fs::remove_file(&host.runit_link).unwrap();
+        legacy.link(&host.runit_definition);
+        assert_eq!(
+            message(legacy_service(snapshot, host, false)),
+            "Missing runit definition"
+        );
+        let daemon = legacy.daemon();
+        legacy.run_script(&format!(
+            "#!/bin/sh\nexec 2>&1\nexec chpst -u fixture {daemon}\nsleep 1\n"
+        ));
+        assert_eq!(
+            message(legacy_service(snapshot, host, false)),
+            "Unproven runit script"
+        );
+        legacy.run_script(&format!("exec chpst -u root {daemon}\n"));
+        assert_eq!(
+            message(legacy_service(snapshot, host, false)),
+            "Unproven legacy runit command/user"
+        );
+        legacy.run_script(&format!(
+            "#!/bin/sh\nexec 2>&1\nexec chpst -u 1000 {daemon}\n"
+        ));
+        assert!(legacy_service(snapshot, host, true).is_ok());
+        assert!(legacy.manager.ran("down"));
+
+        remove_legacy_service(snapshot, host).unwrap();
+        assert!(
+            fs::symlink_metadata(&host.runit_link).is_err(),
+            "own link removed"
+        );
+        assert!(
+            remove_legacy_service(snapshot, host).is_ok(),
+            "already gone"
+        );
+
+        let packaged = Legacy::new(Manager {
+            owned_by_package: true,
+            ..runit()
+        });
+        packaged.run_script(&format!("exec chpst -u fixture {}\n", packaged.daemon()));
+        packaged.link(&packaged.host.runit_definition);
+        remove_legacy_service(&packaged.snapshot, &packaged.host).unwrap();
+        assert!(
+            fs::symlink_metadata(&packaged.host.runit_link).is_ok(),
+            "package link stays"
+        );
+
+        // A definition directory in place of the link is not an activation link.
+        let mut direct = Legacy::new(runit());
+        direct.run_script(&format!("exec chpst -u fixture {}\n", direct.daemon()));
+        direct.host.runit_link = direct.host.runit_definition.clone();
+        assert_eq!(
+            message(remove_legacy_service(&direct.snapshot, &direct.host)),
+            "Runit activation identity changed"
+        );
+    }
+
+    #[test]
+    fn services_without_a_reachable_manager_block_removal() {
+        let legacy = Legacy::new(Manager::default());
+        let (snapshot, host) = (&legacy.snapshot, &legacy.host);
+        let paths = RuntimePaths {
+            executable: snapshot.prefix.join("bin/openwave"),
+            maintenance: snapshot.prefix.join("libexec/openwave-maintenance"),
+            data: snapshot.prefix.join("share/openwave"),
+            identity: snapshot.prefix.join("share/openwave"),
+            prefix: Some(snapshot.prefix.clone()),
+            source: None,
+        };
+        let current = InstallationSnapshot {
+            format: InstallationFormat::RustV2,
+            ..snapshot.clone()
+        };
+        assert!(legacy_service(snapshot, host, true).is_ok());
+        assert!(inspect_service(&paths, Some(&current), host).is_ok());
+        assert!(stop_service(&paths, Some(&current), host).is_ok());
+        assert!(inspect_service(&paths, Some(snapshot), host).is_ok());
+        assert!(stop_service(&paths, Some(snapshot), host).is_ok());
+
+        fs::create_dir_all(legacy.local_unit().parent().unwrap()).unwrap();
+        fs::write(legacy.local_unit(), "").unwrap();
+        assert_eq!(
+            legacy_service(snapshot, host, false).unwrap_err().code,
+            ErrorCode::Unavailable
+        );
+        assert_eq!(
+            message(inspect_service(&paths, None, host)),
+            "Service manager unavailable for existing service"
+        );
+    }
+}
+
+#[cfg(test)]
 #[path = "../../tests/fixtures/private_proc.rs"]
 mod private_proc;
 
