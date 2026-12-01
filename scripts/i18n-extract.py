@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Keep the interface translations in step with the code.
 
-Finds every tr("..."), trf("...", ...) and n_("...") message in the desktop crate,
+Finds every tr("..."), trf("...", ...) and n_("...") message in the crates,
 outside its #[cfg(test)] modules, and writes them to po/openwave.pot in the
 order they first appear. Each po/<language>.po keeps its translations, gains
 new messages untranslated and drops messages the code no longer uses.
@@ -15,7 +15,7 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SOURCES = ROOT / "crates" / "openwave-desktop" / "src"
+SOURCES = [ROOT / "crates" / name / "src" for name in ("openwave-core", "openwave-runtime", "openwave-desktop")]
 PO = ROOT / "po"
 CALL = re.compile(r'\b(?:trf?|n_)\(\s*"((?:[^"\\]|\\.)*)"')
 TEST_MODULE = re.compile(r"^#\[cfg\(test\)\]\s*\n\s*mod \w+ \{", re.MULTILINE)
@@ -45,7 +45,7 @@ def po_unquote(line):
 def messages():
     """Message -> files that use it, in order of first appearance."""
     found = {}
-    for path in sorted(SOURCES.rglob("*.rs")):
+    for path in sorted(p for source in SOURCES for p in source.rglob("*.rs")):
         text = path.read_text(encoding="utf-8")
         test = TEST_MODULE.search(text)
         if test:

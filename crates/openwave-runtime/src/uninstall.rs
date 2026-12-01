@@ -4,7 +4,10 @@ use crate::{
     paths::{self, RuntimePaths},
     service::{self, HostContext},
 };
-use openwave_core::model::{ErrorCode, OperationError, Result};
+use openwave_core::{
+    i18n::{tr, trf},
+    model::{ErrorCode, OperationError, Result},
+};
 use std::{
     fs,
     io::{self, IsTerminal, Write},
@@ -81,7 +84,9 @@ fn plan_for(installation: Installation) -> UninstallPlan {
         InstallMethod::Unknown => plan
             .blockers
             .push("Installation identity is unknown; no cleanup is authorized".into()),
-        InstallMethod::Flatpak => plan.warnings.push(crate::setup::SANDBOX_GUIDANCE.into()),
+        InstallMethod::Flatpak => plan
+            .warnings
+            .push(tr(crate::setup::SANDBOX_GUIDANCE).into()),
         _ => {
             plan.actions.extend(
                 [
@@ -126,20 +131,25 @@ pub fn inspect(paths: &RuntimePaths) -> UninstallPlan {
     plan
 }
 pub fn describe(plan: &UninstallPlan) -> String {
-    let mut text = format!(
-        "Installation: {:?}\nLocation: {}\n",
-        plan.installation.method,
-        plan.installation.canonical_identity.display()
+    let mut text = trf(
+        "Installation: {method}\nLocation: {location}\n",
+        &[
+            ("method", &format!("{:?}", plan.installation.method)),
+            ("location", &plan.installation.canonical_identity.display()),
+        ],
     );
     for action in &plan.actions {
         text.push_str(&format!("\n- {action}"));
     }
-    text.push_str("\n\nSettings and saved scenes are kept unless separately selected for deletion.\nShared dependencies, including PipeWire and GTK, are never removed.\n");
+    text.push_str("\n\n");
+    text.push_str(tr("Settings and saved scenes are kept unless separately selected for deletion.\nShared dependencies, including PipeWire and GTK, are never removed.\n"));
     for warning in &plan.warnings {
-        text.push_str(&format!("\nNote: {warning}"));
+        text.push('\n');
+        text.push_str(&trf("Note: {warning}", &[("warning", warning)]));
     }
     for blocker in &plan.blockers {
-        text.push_str(&format!("\nCannot continue: {blocker}"));
+        text.push('\n');
+        text.push_str(&trf("Cannot continue: {blocker}", &[("blocker", blocker)]));
     }
     if !plan.installation.guidance.is_empty() {
         text.push_str(&format!("\n{}", plan.installation.guidance));
@@ -896,4 +906,40 @@ pub fn cli(paths: &RuntimePaths, delete_settings: bool, yes: bool, dry_run: bool
     })();
     signal_hook::low_level::unregister(signal);
     status
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn installation(method: InstallMethod) -> Installation {
+        Installation {
+            method,
+            snapshot: None,
+            canonical_identity: PathBuf::from("/opt/openwave"),
+            guidance: String::new(),
+            error: None,
+        }
+    }
+
+    #[test]
+    fn the_removal_summary_names_warnings_and_blockers() {
+        let flatpak = plan_for(installation(InstallMethod::Flatpak));
+        assert_eq!(flatpak.warnings, [tr(crate::setup::SANDBOX_GUIDANCE)]);
+        let mut blocked = plan_for(installation(InstallMethod::Manual));
+        blocked.blockers.push("held open".into());
+        let text = describe(&blocked);
+        assert!(text.starts_with(&trf(
+            "Installation: {method}\nLocation: {location}\n",
+            &[("method", &"Manual"), ("location", &"/opt/openwave")]
+        )));
+        assert!(text.contains(&trf(
+            "Cannot continue: {blocker}",
+            &[("blocker", &"held open")]
+        )));
+        assert!(describe(&flatpak).contains(&trf(
+            "Note: {warning}",
+            &[("warning", &tr(crate::setup::SANDBOX_GUIDANCE))]
+        )));
+    }
 }

@@ -3,7 +3,10 @@ use crate::{
     paths::{self, RuntimePaths},
     process::CommandRunner,
 };
-use openwave_core::model::{ErrorCode, OperationError, Result};
+use openwave_core::{
+    i18n::tr,
+    model::{ErrorCode, OperationError, Result},
+};
 use std::{
     collections::BTreeMap,
     fs,
@@ -378,6 +381,8 @@ pub(crate) fn effective_args(value: &str) -> Result<Vec<String>> {
 pub struct ServiceStatus {
     pub running: bool,
     pub failed: bool,
+    /// The installed unit differs from what setup would write, or is disabled.
+    pub stale: bool,
     pub message: String,
 }
 struct SystemdObservation {
@@ -534,21 +539,23 @@ pub fn status_with(paths: &RuntimePaths, host: &HostContext) -> Result<ServiceSt
             None => Ok(ServiceStatus {
                 running: false,
                 failed: false,
-                message: "Capture service is not installed".into(),
+                stale: false,
+                message: tr("Capture service is not installed").into(),
             }),
             Some(v) => {
                 let stale = !v.managed && (v.text != render_unit(paths, host)? || !v.enabled);
                 Ok(ServiceStatus {
                     running: v.running,
                     failed: v.failed,
+                    stale,
                     message: if stale {
-                        "Capture service needs refresh"
+                        tr("Capture service needs refresh")
                     } else if v.failed {
-                        "Capture service failed"
+                        tr("Capture service failed")
                     } else if v.running {
-                        "Capture service running"
+                        tr("Capture service running")
                     } else {
-                        "Capture service stopped"
+                        tr("Capture service stopped")
                     }
                     .into(),
                 })
@@ -557,7 +564,12 @@ pub fn status_with(paths: &RuntimePaths, host: &HostContext) -> Result<ServiceSt
     }
     if runit(host) {
         if observe_runit(paths, host)?.is_none() {
-            return Ok(ServiceStatus {running:false,failed:false,message:"Administrator must configure wavexlr-audio; OpenWave does not install privileged runit services".into()});
+            return Ok(ServiceStatus {
+                running: false,
+                failed: false,
+                stale: false,
+                message: tr("Administrator must configure wavexlr-audio; OpenWave does not install privileged runit services").into(),
+            });
         }
         let output = host.command(
             "sv",
@@ -575,6 +587,7 @@ pub fn status_with(paths: &RuntimePaths, host: &HostContext) -> Result<ServiceSt
         return Ok(ServiceStatus {
             running: value.starts_with("run:"),
             failed: false,
+            stale: false,
             message: value.trim().into(),
         });
     }

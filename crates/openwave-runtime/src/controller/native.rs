@@ -9,6 +9,7 @@ use crate::{
     paths::{Lease, RuntimePaths},
     service, setup, uninstall,
 };
+use openwave_core::i18n::{tr, trf};
 use std::{
     collections::VecDeque,
     sync::atomic::{AtomicBool, Ordering},
@@ -18,7 +19,22 @@ fn service_warning(status: Result<service::ServiceStatus>) -> String {
     match status {
         Ok(status) if status.running && !status.failed => String::new(),
         Ok(status) => status.message,
-        Err(error) => format!("Capture service status unavailable: {error}"),
+        Err(error) => trf(
+            "Capture service status unavailable: {error}",
+            &[("error", &error)],
+        ),
+    }
+}
+
+/// The panel's service warning; a sandbox cannot manage the host service.
+fn service_text(
+    sandboxed: bool,
+    status: impl FnOnce() -> Result<service::ServiceStatus>,
+) -> String {
+    if sandboxed {
+        tr("Sandbox: native host setup and capture service management are unavailable here.").into()
+    } else {
+        service_warning(status())
     }
 }
 
@@ -354,11 +370,7 @@ impl NativeBackend {
                 }
             }
         };
-        let service_status = if setup::is_sandboxed() {
-            "Sandbox: native host setup and capture service management are unavailable here.".into()
-        } else {
-            service_warning(service::status(&paths))
-        };
+        let service_status = service_text(setup::is_sandboxed(), || service::status(&paths));
         queued.push_back(BackendEvent::Status {
             service: service_status,
             setup_required: required,
@@ -411,9 +423,9 @@ impl NativeBackend {
     }
     fn active(&mut self) -> Result<&mut ActiveWorkers> {
         self.active.as_mut().ok_or_else(|| {
-            OperationError::unavailable(
+            OperationError::unavailable(tr(
                 "Complete setup and Continue before controlling audio or devices",
-            )
+            ))
         })
     }
 }
@@ -566,6 +578,84 @@ impl Drop for NativeBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_backend_reports_state_and_refuses_work_before_setup() {
+        let Some(root) = std::env::var_os("OPENWAVE_NEW_BACKEND_FIXTURE") else {
+            let root = tempfile::tempdir().unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "controller::native::tests::a_new_backend_reports_state_and_refuses_work_before_setup",
+                    "--nocapture",
+                ])
+                .env("OPENWAVE_NEW_BACKEND_FIXTURE", root.path())
+                .env("HOME", root.path())
+                .env("XDG_CONFIG_HOME", root.path().join("config"))
+                .env("XDG_DATA_HOME", root.path().join("data"))
+                .env("XDG_STATE_HOME", root.path().join("state"))
+                .env("XDG_RUNTIME_DIR", root.path().join("runtime"))
+                .env_remove("DBUS_SESSION_BUS_ADDRESS")
+                .env_remove("FLATPAK_ID")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        };
+        let identity = std::fs::canonicalize(root).unwrap();
+        let paths = RuntimePaths {
+            executable: identity.join("openwave"),
+            prefix: None,
+            data: identity.clone(),
+            identity: identity.clone(),
+            maintenance: identity.join("maintenance"),
+            source: None,
+        };
+        let mut backend = NativeBackend::new(paths, None).unwrap();
+        assert!(
+            std::iter::from_fn(|| backend.next_event())
+                .any(|event| matches!(event, BackendEvent::Status { .. })),
+            "a new backend announces its service state"
+        );
+        assert_eq!(
+            backend
+                .dispatch(BackendCommand::Rescan)
+                .unwrap_err()
+                .message,
+            tr("Complete setup and Continue before controlling audio or devices")
+        );
+        backend.shutdown().unwrap();
+    }
+
+    #[test]
+    fn the_service_warning_names_a_sandbox_or_an_unhealthy_service() {
+        let status = |running: bool, message: &str| {
+            Ok(service::ServiceStatus {
+                running,
+                failed: false,
+                stale: false,
+                message: message.into(),
+            })
+        };
+        assert_eq!(
+            service_text(true, || unreachable!("a sandbox never asks")),
+            tr("Sandbox: native host setup and capture service management are unavailable here.")
+        );
+        assert_eq!(service_text(false, || status(true, "running")), "");
+        assert_eq!(service_text(false, || status(false, "stopped")), "stopped");
+        assert_eq!(
+            service_text(false, || Err(OperationError::unavailable("no bus"))),
+            trf(
+                "Capture service status unavailable: {error}",
+                &[("error", &"no bus")]
+            )
+        );
+    }
 
     #[test]
     fn setup_refreshes_service_warning_before_completion() {

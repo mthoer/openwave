@@ -3,7 +3,7 @@ use super::{
         fader::{Fader, FaderChange, LevelMute},
         fx::FxControls,
     },
-    dialogs,
+    dialogs, mixes,
 };
 use crate::{
     Submit,
@@ -382,10 +382,10 @@ impl MatrixState {
         cell.scale
             .set_widget_name(&format!("send-{source}-{}", mix.id));
         column.append(&cell.widget);
-        let caption = label(short_name(&mix.name), 0, "openwave-send-caption");
+        let caption = label(short_name(mixes::name(mix)), 0, "openwave-send-caption");
         caption.set_xalign(0.5);
         caption.set_max_width_chars(8);
-        caption.set_tooltip_text(Some(&mix.name));
+        caption.set_tooltip_text(Some(mixes::name(mix)));
         column.append(&caption);
         let (sid, mid, weak) = (source.clone(), mix.id.clone(), Rc::downgrade(self));
         cell.connect_changed(LevelMute::FollowLevel, move |change| {
@@ -630,10 +630,10 @@ impl MatrixState {
         inner.append(&icon);
         let text = gtk::Box::new(gtk::Orientation::Vertical, 1);
         column.append(&text);
-        let title = label(&mix.name, 0, "heading");
+        let title = label(mixes::name(mix), 0, "heading");
         title.set_max_width_chars(12);
         text.append(&title);
-        let subtitle = label(&mix.subtitle, 0, "caption");
+        let subtitle = label(mixes::subtitle(mix), 0, "caption");
         subtitle.set_max_width_chars(12);
         subtitle.add_css_class("dim-label");
         text.append(&subtitle);
@@ -645,7 +645,10 @@ impl MatrixState {
         console.set_vexpand(true);
         console.set_halign(gtk::Align::Center);
         column.append(&console);
-        let fader = Fader::vertical(false, &trf("{mix} master volume", &[("mix", &mix.name)]));
+        let fader = Fader::vertical(
+            false,
+            &trf("{mix} master volume", &[("mix", &mixes::name(mix))]),
+        );
         fader.widget.set_vexpand(true);
         fader
             .scale
@@ -670,14 +673,17 @@ impl MatrixState {
         let menu = gtk::MenuButton::builder()
             .icon_name("view-more-symbolic")
             .valign(gtk::Align::Center)
-            .tooltip_text(trf("{mix} output, rename, delete", &[("mix", &mix.name)]))
+            .tooltip_text(trf(
+                "{mix} output, rename, delete",
+                &[("mix", &mixes::name(mix))],
+            ))
             .build();
         menu.set_widget_name(&format!("mix-{}-menu", mix.id));
         menu.add_css_class("flat");
         inner.append(&menu);
         menu.update_property(&[gtk::accessible::Property::Label(&trf(
             "{mix} output",
-            &[("mix", &mix.name)],
+            &[("mix", &mixes::name(mix))],
         ))]);
         let pop = gtk::Popover::new();
         let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
@@ -883,16 +889,16 @@ openwave_capture_{mix}",
         }
         for (id, header) in self.headers.borrow().iter() {
             if let Some(mix) = snapshot.desired.mixes.get(id) {
-                header.title.set_label(&mix.name);
-                header.title.set_tooltip_text(Some(&mix.name));
+                header.title.set_label(mixes::name(mix));
+                header.title.set_tooltip_text(Some(mixes::name(mix)));
                 // An empty subtitle still holds its line, so every header's
                 // fader and meter sit at the same height across the row.
-                header.subtitle.set_label(&mix.subtitle);
+                header.subtitle.set_label(mixes::subtitle(mix));
                 for caption in self.send_captions.borrow().get(id).into_iter().flatten() {
-                    caption.set_label(short_name(&mix.name));
-                    caption.set_tooltip_text(Some(&mix.name));
+                    caption.set_label(short_name(mixes::name(mix)));
+                    caption.set_tooltip_text(Some(mixes::name(mix)));
                 }
-                let master_label = trf("{mix} master volume", &[("mix", &mix.name)]);
+                let master_label = trf("{mix} master volume", &[("mix", &mixes::name(mix))]);
                 header.fader.scale.set_tooltip_text(Some(&master_label));
                 header
                     .fader
@@ -902,11 +908,11 @@ openwave_capture_{mix}",
                     .menu
                     .update_property(&[gtk::accessible::Property::Label(&trf(
                         "{mix} output",
-                        &[("mix", &mix.name)],
+                        &[("mix", &mixes::name(mix))],
                     ))]);
                 header.menu.set_tooltip_text(Some(&trf(
                     "{mix} output, rename, delete",
-                    &[("mix", &mix.name)],
+                    &[("mix", &mixes::name(mix))],
                 )));
                 if previous
                     .desired
@@ -1279,7 +1285,12 @@ mod tests {
         assert_eq!(view.state.rows.borrow().len(), 2);
         assert_eq!(view.state.cells.borrow().len(), 6);
         let captions = view.state.send_captions.borrow()[&personal].clone();
-        assert!(captions.iter().all(|caption| caption.label() == "Personal"));
+        let personal_caption = short_name(tr("Personal Mix"));
+        assert!(
+            captions
+                .iter()
+                .all(|caption| caption.label() == personal_caption)
+        );
 
         let send = view.state.cells.borrow()[&(game.clone(), personal.clone())].clone();
         send.scale.set_value(0.3);

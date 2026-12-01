@@ -1,4 +1,7 @@
-use openwave_core::model::{ErrorCode, OperationError, Result, default_mixes};
+use openwave_core::{
+    i18n::{tr, trf},
+    model::{ErrorCode, OperationError, Result, default_mixes},
+};
 use openwave_runtime::{
     desktop,
     installation::InstallMethod,
@@ -215,16 +218,14 @@ impl Fixture {
 fn proven_stale_service_refreshes_and_reports_command_failures() {
     let f = Fixture::new("systemctl");
     f.installed(true);
-    assert!(
-        service::status_with(&f.paths, &f.host)
-            .unwrap()
-            .message
-            .contains("refresh")
-    );
+    let stale = service::status_with(&f.paths, &f.host).unwrap();
+    assert!(stale.stale);
+    assert_eq!(stale.message, tr("Capture service needs refresh"));
     service::install_with(&f.paths, &f.host).unwrap();
     let status = service::status_with(&f.paths, &f.host).unwrap();
     assert!(status.running);
-    assert!(!status.message.contains("refresh"));
+    assert!(!status.stale);
+    assert_eq!(status.message, tr("Capture service running"));
     let calls = fixture_lock(&f.commands.calls).expect("fixture synchronization failed");
     let mutations: Vec<_> = calls
         .iter()
@@ -842,6 +843,77 @@ fn udev_admission_requires_meaning_not_pid_substrings() {
     ));
     let reordered = "MODE = \"0666\", ATTR{idProduct} == \"007d\", SUBSYSTEM == \"usb\", ATTR{idVendor} == \"0fd9\"\nMODE=\"0666\", ATTR{idProduct}==\"00a6\", ATTR{idVendor}==\"0fd9\", SUBSYSTEM==\"usb\"\nSUBSYSTEM==\"usb\", ATTR{idVendor}==\"0fd9\", ATTR{idProduct}==\"0070\", MODE=\"0666\"\nATTR{idProduct}==\"00c7\", MODE=\"0666\", SUBSYSTEM==\"usb\", ATTR{idVendor}==\"0fd9\"\n";
     assert!(setup::udev_contents_cover(reordered));
+}
+#[test]
+fn service_and_setup_report_their_state() {
+    let f = Fixture::new("systemctl");
+    f.missing();
+    assert_eq!(
+        service::status_with(&f.paths, &f.host).unwrap().message,
+        tr("Capture service is not installed")
+    );
+    f.installed(false);
+    for (state, message) in [
+        ("failed", tr("Capture service failed")),
+        ("inactive", tr("Capture service stopped")),
+    ] {
+        let mut show = fixture_lock(&f.commands.show).expect("fixture synchronization failed");
+        *show = show.replace("ActiveState=active", &format!("ActiveState={state}"));
+        drop(show);
+        let status = service::status_with(&f.paths, &f.host).unwrap();
+        assert_eq!(status.message, message);
+        f.installed(false);
+    }
+    let required = setup::inspect_with(&f.paths, &f.host).unwrap();
+    assert!(required.required);
+    assert!(
+        required
+            .message
+            .starts_with(&trf("Setup required. {status}", &[("status", &"")]))
+    );
+
+    // An administrator's runit service is kept; OpenWave only adds its own parts.
+    let f = Fixture::new("sv");
+    assert_eq!(
+        service::status_with(&f.paths, &f.host).unwrap().message,
+        tr(
+            "Administrator must configure wavexlr-audio; OpenWave does not install privileged runit services"
+        )
+    );
+    fs::create_dir_all(&f.host.runit_definition).unwrap();
+    fs::write(
+        f.host.runit_definition.join("run"),
+        format!(
+            "#!/bin/sh\nexec 2>&1\nexec chpst -u fixture {}\n",
+            f.paths
+                .prefix
+                .as_ref()
+                .unwrap()
+                .join("bin/openwave-daemon")
+                .display()
+        ),
+    )
+    .unwrap();
+    symlink(&f.host.runit_definition, &f.host.runit_link).unwrap();
+    *fixture_lock(&f.commands.runit_status).expect("fixture synchronization failed") =
+        "run: fixture: (pid 100) 20s\n".into();
+    fs::write(
+        f.host.udev_directory.join("99-openwave.rules"),
+        setup::udev_rules(),
+    )
+    .unwrap();
+    let outcome = setup::run_with(&f.paths, &default_mixes(), &f.host).unwrap();
+    assert!(!outcome.needs_replug, "{}", outcome.message);
+    assert!(
+        outcome
+            .message
+            .contains(tr("Existing administrator capture service retained")),
+        "{}",
+        outcome.message
+    );
+    let configured = setup::inspect_with(&f.paths, &f.host).unwrap();
+    assert!(!configured.required, "{}", configured.message);
+    assert_eq!(configured.message, tr("Already configured"));
 }
 #[test]
 fn outdated_owned_usb_rule_alone_asks_only_for_a_usb_update() {
