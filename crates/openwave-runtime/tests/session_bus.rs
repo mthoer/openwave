@@ -6,7 +6,7 @@ use openwave_core::{
 };
 use openwave_runtime::{
     paths::Lease,
-    usb_reset::{ResetHost, SessionHost},
+    usb_reset::{ResetHost, ResetOutcome, SessionHost, reset_silent_card, reset_unit},
 };
 use std::{
     cell::RefCell,
@@ -60,8 +60,8 @@ fn xlr() -> UnitId {
     }
 }
 
-/// Pretend to be the running GUI: own its name and export its actions.
-fn fake_gui(address: &str) -> (gio::DBusConnection, Rc<RefCell<Vec<(u32, u32, bool)>>>) {
+/// Pretend to be the running GUI: own its name, without any actions yet.
+fn gui_name(address: &str) -> gio::DBusConnection {
     let connection = gio::DBusConnection::for_address_sync(
         address,
         gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
@@ -83,6 +83,11 @@ fn fake_gui(address: &str) -> (gio::DBusConnection, Rc<RefCell<Vec<(u32, u32, bo
             gio::Cancellable::NONE,
         )
         .unwrap();
+    connection
+}
+
+/// Export the GUI's reset action and record every activation.
+fn export_reset(connection: &gio::DBusConnection) -> Rc<RefCell<Vec<(u32, u32, bool)>>> {
     let received = Rc::new(RefCell::new(Vec::new()));
     let group = gio::SimpleActionGroup::new();
     let action =
@@ -96,7 +101,24 @@ fn fake_gui(address: &str) -> (gio::DBusConnection, Rc<RefCell<Vec<(u32, u32, bo
     connection
         .export_action_group("/com/github/openwave", &group)
         .unwrap();
-    (connection, received)
+    received
+}
+
+/// Runs `request` on another thread while this thread serves the exported actions.
+fn served<T: Send + 'static>(request: impl FnOnce() -> T + Send + 'static) -> T {
+    let (done, finished) = mpsc::channel();
+    let worker = thread::spawn(move || done.send(request()));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let result = loop {
+        glib::MainContext::default().iteration(false);
+        if let Ok(result) = finished.try_recv() {
+            break result;
+        }
+        assert!(Instant::now() < deadline, "GUI request deadline");
+        thread::sleep(Duration::from_millis(5));
+    };
+    worker.join().unwrap().ok();
+    result
 }
 
 #[test]
@@ -127,23 +149,20 @@ fn the_session_bus_finds_and_asks_a_running_gui() {
     assert!(!SessionHost.delegate(xlr(), true).unwrap(), "no GUI yet");
     drop(Lease::vendor_control(None).expect("no GUI owns vendor control"));
 
-    let (_gui, received) = fake_gui(&address);
+    let gui = gui_name(&address);
     let busy = Lease::vendor_control(None).unwrap_err();
     assert_eq!(busy.code, ErrorCode::Busy);
+    assert!(
+        served(|| SessionHost.delegate(xlr(), true)).is_err(),
+        "a GUI without the action reports failure"
+    );
 
-    // The request blocks until the exported action runs on this thread's loop.
-    let (done, finished) = mpsc::channel();
-    let request = thread::spawn(move || done.send(SessionHost.delegate(xlr(), true)));
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let delegated = loop {
-        glib::MainContext::default().iteration(false);
-        if let Ok(result) = finished.try_recv() {
-            break result;
-        }
-        assert!(Instant::now() < deadline, "GUI request deadline");
-        thread::sleep(Duration::from_millis(5));
-    };
-    request.join().unwrap().ok();
-    assert!(delegated.unwrap(), "the GUI took the request");
-    assert_eq!(*received.borrow(), vec![(5, 2, true)]);
+    let received = export_reset(&gui);
+    assert!(served(|| SessionHost.delegate(xlr(), true)).unwrap());
+    assert_eq!(
+        served(|| reset_unit(xlr(), false)).unwrap(),
+        ResetOutcome::Delegated
+    );
+    assert_eq!(*received.borrow(), vec![(5, 2, true), (5, 2, false)]);
+    assert!(reset_silent_card(u32::MAX).is_err(), "no such ALSA card");
 }

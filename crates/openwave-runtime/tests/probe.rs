@@ -344,4 +344,21 @@ fn reset_is_a_port_reset_not_a_vendor_transfer() {
             "muted units still reset manually"
         );
     }
+    struct Closed;
+    impl std::io::Write for Closed {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let host = Host {
+        gui: true,
+        resets: Rc::default(),
+    };
+    assert!(
+        reset(&host, unit, &mut Closed).is_err(),
+        "a closed stdout is reported"
+    );
 }
