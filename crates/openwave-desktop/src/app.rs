@@ -20,6 +20,9 @@ use std::{
     time::Duration,
 };
 
+/// How long a snapshot waits for the first render to settle.
+const SNAPSHOT_SETTLE: Duration = Duration::from_secs(4);
+
 pub fn run(args: Vec<String>) -> i32 {
     if let Err(error) = openwave_runtime::process::require_user() {
         eprintln!("openwave: {error}");
@@ -472,52 +475,56 @@ impl AppUi {
         let Some(path) = std::env::var_os("OPENWAVE_SNAPSHOT") else {
             return;
         };
+        let content_only = std::env::var_os("OPENWAVE_SNAPSHOT_CONTENT").is_some();
         let weak = Rc::downgrade(self);
-        glib::timeout_add_local_once(Duration::from_secs(4), move || {
-            let Some(ui) = weak.upgrade() else {
-                return;
-            };
-            let window = ui.window.upcast_ref::<gtk::Widget>();
-            let content = ui.window.content();
-            let target = match &content {
-                Some(content) if std::env::var_os("OPENWAVE_SNAPSHOT_CONTENT").is_some() => content,
-                _ => window,
-            };
-            let (width, height) = (target.width(), target.height());
-            let snapshot = gtk::Snapshot::new();
-            if target != window {
-                // Content has no background of its own; the window paints it.
-                let shade = if adw::StyleManager::default().is_dark() {
-                    0.13
-                } else {
-                    0.98
-                };
-                snapshot.append_color(
-                    &gtk::gdk::RGBA::new(shade, shade, shade + 0.01, 1.0),
-                    &gtk::graphene::Rect::new(0.0, 0.0, width as f32, height as f32),
-                );
+        glib::timeout_add_local_once(SNAPSHOT_SETTLE, move || {
+            if let Some(ui) = weak.upgrade() {
+                match ui.write_snapshot(std::path::Path::new(&path), content_only) {
+                    Ok(()) => eprintln!("openwave: snapshot written to {}", path.to_string_lossy()),
+                    Err(error) => eprintln!("openwave: snapshot failed: {error}"),
+                }
+                ui.application.quit();
             }
-            gtk::WidgetPaintable::new(Some(target)).snapshot(
-                &snapshot,
-                f64::from(width),
-                f64::from(height),
-            );
-            let saved = match (
-                snapshot.to_node(),
-                window.native().and_then(|n| n.renderer()),
-            ) {
-                (Some(node), Some(renderer)) => renderer
-                    .render_texture(node, None)
-                    .save_to_png(&path)
-                    .map_err(|error| error.to_string()),
-                _ => Err("window has nothing to render".into()),
-            };
-            match saved {
-                Ok(()) => eprintln!("openwave: snapshot written to {}", path.to_string_lossy()),
-                Err(error) => eprintln!("openwave: snapshot failed: {error}"),
-            }
-            ui.application.quit();
         });
+    }
+
+    /// Renders the window, or only its content without dialogs, to a PNG.
+    fn write_snapshot(&self, path: &std::path::Path, content_only: bool) -> Result<(), String> {
+        let window = self.window.upcast_ref::<gtk::Widget>();
+        let content = self.window.content();
+        let target = match &content {
+            Some(content) if content_only => content,
+            _ => window,
+        };
+        let (width, height) = (target.width(), target.height());
+        let snapshot = gtk::Snapshot::new();
+        if target != window {
+            // Content has no background of its own; the window paints it.
+            let shade = if adw::StyleManager::default().is_dark() {
+                0.13
+            } else {
+                0.98
+            };
+            snapshot.append_color(
+                &gtk::gdk::RGBA::new(shade, shade, shade + 0.01, 1.0),
+                &gtk::graphene::Rect::new(0.0, 0.0, width as f32, height as f32),
+            );
+        }
+        gtk::WidgetPaintable::new(Some(target)).snapshot(
+            &snapshot,
+            f64::from(width),
+            f64::from(height),
+        );
+        match (
+            snapshot.to_node(),
+            window.native().and_then(|n| n.renderer()),
+        ) {
+            (Some(node), Some(renderer)) => renderer
+                .render_texture(node, None)
+                .save_to_png(path)
+                .map_err(|error| error.to_string()),
+            _ => Err("window has nothing to render".into()),
+        }
     }
 
     /// Ordinary activation and first-run Continue converge here: no alternate window lifecycle.
@@ -1182,7 +1189,7 @@ mod tests {
     use std::time::Instant;
 
     fn fixture() -> (Rig, Rc<AppUi>) {
-        adw::init().expect("private GTK display");
+        crate::ui::test_support::init_gtk();
         let rig = Rig::new(serde_json::json!({}), vec![]);
         let application = adw::Application::builder()
             .application_id("com.github.openwave.WidgetTest")
@@ -1239,6 +1246,61 @@ mod tests {
             "First-Time Setup"
         );
         assert!(setup_text(&SetupPhase::Ready).is_none());
+    }
+
+    #[test]
+    #[ignore = "requires the isolated installed GTK test runner"]
+    fn snapshots_render_the_window_or_its_content_to_png() {
+        let (rig, ui) = fixture();
+        ui.activate();
+        // A second activation only reveals the window; it schedules nothing new.
+        ui.activate();
+        until(&rig, &ui, || !ui.render_pending.get());
+        let directory = tempfile::tempdir().unwrap();
+        let png = |name: &str| directory.path().join(name);
+        let is_png = |path: &std::path::Path| std::fs::read(path).unwrap().starts_with(b"\x89PNG");
+        ui.write_snapshot(&png("window.png"), false).unwrap();
+        assert!(is_png(&png("window.png")));
+        for scheme in [adw::ColorScheme::ForceDark, adw::ColorScheme::ForceLight] {
+            adw::StyleManager::default().set_color_scheme(scheme);
+            until(&rig, &ui, || true);
+            ui.write_snapshot(&png("content.png"), true).unwrap();
+            assert!(is_png(&png("content.png")));
+        }
+        assert!(
+            ui.write_snapshot(&png("missing/dir.png"), true).is_err(),
+            "an unwritable path is reported"
+        );
+
+        // Unset, nothing is scheduled; set, the timer writes the file.
+        // SAFETY: each GTK test runs in its own process.
+        unsafe { std::env::remove_var("OPENWAVE_SNAPSHOT") };
+        ui.schedule_snapshot();
+        // Timers fire in order: the unwritable one has reported by the time the
+        // second file appears.
+        let scheduled = png("scheduled.png");
+        unsafe {
+            std::env::set_var("OPENWAVE_SNAPSHOT", png("missing/scheduled.png"));
+            std::env::set_var("OPENWAVE_SNAPSHOT_CONTENT", "1");
+        }
+        ui.schedule_snapshot();
+        unsafe { std::env::set_var("OPENWAVE_SNAPSHOT", &scheduled) };
+        ui.schedule_snapshot();
+        let deadline = Instant::now() + SNAPSHOT_SETTLE + Duration::from_secs(5);
+        while !scheduled.exists() {
+            glib::MainContext::default().iteration(false);
+            assert!(Instant::now() < deadline, "scheduled snapshot deadline");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(is_png(&scheduled));
+
+        ui.window.set_visible(false);
+        until(&rig, &ui, || !ui.window.is_mapped());
+        assert!(
+            ui.write_snapshot(&png("hidden.png"), false).is_err(),
+            "an unmapped window has nothing to render"
+        );
+        ui.window.destroy();
     }
 
     #[test]

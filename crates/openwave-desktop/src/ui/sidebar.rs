@@ -674,8 +674,43 @@ mod tests {
 
     #[test]
     #[ignore = "requires the isolated installed GTK test runner"]
+    fn reset_row_and_silence_setting_submit_their_commands() {
+        crate::ui::test_support::init_gtk();
+        let a = unit("A", 1, -24.0);
+        let rig = Rig::new(serde_json::json!({}), vec![a.clone()]);
+        let sidebar = Sidebar::new(icons(), rig.submitter());
+        sidebar.render(rig.snapshot());
+        assert!(sidebar.reset.is_sensitive());
+        descendants::<gtk::Button>(&sidebar.reset)
+            .into_iter()
+            .find(|button| button.label().as_deref() == Some("Reset"))
+            .expect("reset button")
+            .emit_clicked();
+        rig.finish_submissions();
+        assert_eq!(rig.resets(), vec![a.id], "a manual reset ignores mute");
+
+        assert!(!sidebar.usb_reset_on_silence.is_active());
+        sidebar.usb_reset_on_silence.set_active(true);
+        rig.finish_submissions();
+        let snapshot = rig.snapshot();
+        assert!(snapshot.preferences.usb_reset_on_silence);
+        sidebar.render(snapshot.clone());
+        assert!(sidebar.usb_reset_on_silence.is_active());
+        // Rendering another state moves the switch without submitting it back.
+        let mut disabled = (*snapshot).clone();
+        let mut preferences = (*disabled.preferences).clone();
+        preferences.usb_reset_on_silence = false;
+        disabled.preferences = Arc::new(preferences);
+        sidebar.render(Arc::new(disabled));
+        assert!(!sidebar.usb_reset_on_silence.is_active());
+        rig.finish_submissions();
+        assert!(rig.snapshot().preferences.usb_reset_on_silence);
+    }
+
+    #[test]
+    #[ignore = "requires the isolated installed GTK test runner"]
     fn new_gestures_never_target_previous_unit() {
-        adw::init().expect("private GTK display");
+        crate::ui::test_support::init_gtk();
         let a = unit("A", 1, -24.0);
         let b = unit("B", 2, -12.0);
         let rig = Rig::new(serde_json::json!({}), vec![a.clone(), b.clone()]);
@@ -725,7 +760,7 @@ mod tests {
     #[ignore = "requires the isolated installed GTK test runner"]
     fn dock_controls_use_native_ranges_and_hide_the_absent_knob() {
         use openwave_core::{model::Observation, profiles::ProfileId, protocol::ConfigBuffer};
-        adw::init().expect("private GTK display");
+        crate::ui::test_support::init_gtk();
         let mut dock = unit("DOCK", 1, 0.0);
         dock.id.profile = ProfileId::XlrDockMk2;
         dock.state = Observation::Known(

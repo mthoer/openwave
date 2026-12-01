@@ -223,7 +223,7 @@ mod tests {
     #[test]
     #[ignore = "requires the isolated installed GTK test runner"]
     fn delay_text_survives_unrelated_fx_refresh() {
-        adw::init().expect("private GTK display");
+        crate::ui::test_support::init_gtk();
         let changes = Rc::new(RefCell::new(Vec::new()));
         let captured = changes.clone();
         let fx = FxControls::new(move |settings| captured.borrow_mut().push(settings), || {});
