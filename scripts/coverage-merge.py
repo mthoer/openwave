@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Normalize and merge an lcov report from cargo-llvm-cov.
+
+Some integration tests compile a private copy of a source file with
+include!("../src/x.rs"). Their coverage is recorded under
+crates/<crate>/tests/../src/x.rs and never meets src/x.rs. This merges every
+record by its normalized path, keeps only product sources under the current
+directory (the checkout), and prints a per-file line summary.
+
+usage: coverage-merge.py <in.info> <out.info> [--ignore REGEX]
+"""
+import os
+import re
+import sys
+from collections import defaultdict
+
+
+def parse(path):
+    lines = defaultdict(dict)
+    current = None
+    with open(path, encoding="utf-8") as report:
+        for raw in report:
+            line = raw.strip()
+            if line.startswith("SF:"):
+                current = os.path.normpath(line[3:])
+            elif line.startswith("DA:") and current:
+                number, hits = line[3:].split(",")[:2]
+                record = lines[current]
+                record[int(number)] = record.get(int(number), 0) + int(hits)
+            elif line == "end_of_record":
+                current = None
+    return lines
+
+
+def product(path, ignore):
+    # Dependencies and the toolchain live outside the checkout.
+    if not path.startswith(os.getcwd() + os.sep):
+        return False
+    parts = path.split(os.sep)
+    if "tests" in parts or "examples" in parts:
+        return False
+    return not (ignore and re.search(ignore, path))
+
+
+def main(argv):
+    if len(argv) < 3:
+        sys.exit(__doc__)
+    source, target = argv[1], argv[2]
+    ignore = argv[argv.index("--ignore") + 1] if "--ignore" in argv else None
+    files = {p: d for p, d in parse(source).items() if product(p, ignore)}
+    root = os.path.commonpath(list(files)) if files else ""
+    total_lines = total_hit = 0
+    rows = []
+    with open(target, "w", encoding="utf-8") as out:
+        for path in sorted(files):
+            data = files[path]
+            hit = sum(1 for count in data.values() if count > 0)
+            out.write(f"SF:{path}\n")
+            for number in sorted(data):
+                out.write(f"DA:{number},{data[number]}\n")
+            out.write(f"LF:{len(data)}\nLH:{hit}\nend_of_record\n")
+            total_lines += len(data)
+            total_hit += hit
+            rows.append((os.path.relpath(path, root), len(data), hit))
+    width = max((len(name) for name, _, _ in rows), default=8)
+    print(f"{'Filename':<{width}}  {'Lines':>6}  {'Missed':>6}  {'Cover':>7}")
+    for name, count, hit in rows:
+        print(f"{name:<{width}}  {count:>6}  {count - hit:>6}  {100 * hit / count:>6.2f}%")
+    percent = 100 * total_hit / total_lines if total_lines else 100.0
+    print(f"{'TOTAL':<{width}}  {total_lines:>6}  {total_lines - total_hit:>6}  {percent:>6.2f}%")
+
+
+if __name__ == "__main__":
+    main(sys.argv)
