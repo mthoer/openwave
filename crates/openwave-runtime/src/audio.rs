@@ -401,6 +401,42 @@ fn drain_pin(
     result.and(termination)
 }
 
+/// Once per silence incident, after a recycled keepalive still records only
+/// zeros, resets the pin's USB unit when `allowed` says so. Returns the
+/// attempt, or None when no reset was due.
+pub fn reset_silent_pin(
+    watch: &mut PinWatch,
+    node: &CaptureNode,
+    now: Instant,
+    allowed: &dyn Fn() -> bool,
+    reset: &dyn Fn(u32) -> Result<ResetOutcome>,
+) -> Option<Result<ResetOutcome>> {
+    if watch.status() != PinStatus::Silent || !allowed() || !watch.take_usb_reset(now) {
+        return None;
+    }
+    let Some(card) = node.card else {
+        let error = OperationError::unavailable(format!(
+            "Capture {} has no ALSA card; cannot reset",
+            node.name
+        ));
+        log::error!("{error}");
+        return Some(Err(error));
+    };
+    log::warn!(
+        "Capture {} still silent after recycling; resetting its USB unit",
+        node.name
+    );
+    let result = reset(card);
+    match &result {
+        Ok(ResetOutcome::Delegated) => log::info!("USB reset requested from the GUI"),
+        Ok(ResetOutcome::Reset) => log::info!("USB unit reset"),
+        Ok(ResetOutcome::Muted) => log::info!("Unit is hardware-muted; no reset"),
+        Err(error) => log::error!("USB reset of card {card}: {error}"),
+    }
+    Some(result)
+}
+
+// LCOV_EXCL_START: the manager and its loop drive pw-dump and pw-cat on the host graph
 pub struct AudioManager {
     cancel: Arc<AtomicBool>,
     wake: mpsc::Sender<()>,
@@ -536,24 +572,14 @@ fn audio_loop(
                 if let Err(error) = pin.start(&bank) {
                     log::error!("Restarting capture {}: {error}", pin.node.name);
                 }
-            } else if pin.watch.status() == PinStatus::Silent
-                && usb_reset()
-                && pin.watch.take_usb_reset(now)
-            {
-                let Some(card) = pin.node.card else {
-                    log::error!("Capture {} has no ALSA card; cannot reset", pin.node.name);
-                    continue;
-                };
-                log::warn!(
-                    "Capture {} still silent after recycling; resetting its USB unit",
-                    pin.node.name
+            } else {
+                reset_silent_pin(
+                    &mut pin.watch,
+                    &pin.node,
+                    now,
+                    usb_reset.as_ref(),
+                    &reset_silent_card,
                 );
-                match reset_silent_card(card) {
-                    Ok(ResetOutcome::Delegated) => log::info!("USB reset requested from the GUI"),
-                    Ok(ResetOutcome::Reset) => log::info!("USB unit reset"),
-                    Ok(ResetOutcome::Muted) => log::info!("Unit is hardware-muted; no reset"),
-                    Err(error) => log::error!("USB reset of card {card}: {error}"),
-                }
             }
         }
         report_status(
@@ -581,6 +607,7 @@ fn audio_loop(
         Err(OperationError::unavailable(shutdown_errors.join("; ")))
     }
 }
+// LCOV_EXCL_STOP
 fn report_status(status: PinStatus, previous: &mut Option<PinStatus>) {
     if *previous == Some(status) {
         return;

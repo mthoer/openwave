@@ -187,6 +187,35 @@ mod device {
         assert_ne!(second.incarnation, first.incarnation);
         assert_eq!(fixture.resets.load(Ordering::SeqCst), 1);
         manager.stop().unwrap();
+        assert_eq!(
+            manager.reset(second).unwrap_err().code,
+            ErrorCode::Cancelled,
+            "a stopped manager admits no reset"
+        );
+    }
+
+    #[test]
+    fn poisoned_registry_admits_neither_jobs_nor_resets() {
+        let (fixture, _written, _dropped, _) = fixture(&[1], 0);
+        let (mut manager, events) =
+            DeviceManager::start_with(Arc::new(Factory(fixture.clone()))).unwrap();
+        let unit = connected(&events);
+        let registry = manager.registry.clone();
+        let _ = thread::spawn(move || {
+            let _held = registry.lock().unwrap();
+            panic!("poison the registry");
+        })
+        .join();
+        let poisoned = poisoned_owner().to_string();
+        assert_eq!(manager.reset(unit).unwrap_err().to_string(), poisoned);
+        assert_eq!(
+            manager
+                .submit(unit, 1, vec![DeviceSetting::Mute(true)])
+                .unwrap_err()
+                .to_string(),
+            poisoned
+        );
+        let _ = manager.stop();
     }
 
     #[test]

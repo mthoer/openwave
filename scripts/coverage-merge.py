@@ -7,6 +7,11 @@ crates/<crate>/tests/../src/x.rs and never meets src/x.rs. This merges every
 record by its normalized path, keeps only product sources under the current
 directory (the checkout), and prints a per-file line summary.
 
+Code that only runs against physical hardware or the host session can be
+left out between `LCOV_EXCL_START: <reason>` and `LCOV_EXCL_STOP` comments,
+or with `LCOV_EXCL_LINE: <reason>` on one line. A marker without a reason
+is an error, and every exclusion is listed after the summary.
+
 usage: coverage-merge.py <in.info> <out.info> [--ignore REGEX]
 """
 import os
@@ -32,6 +37,41 @@ def parse(path):
     return lines
 
 
+MARKER = re.compile(r"LCOV_EXCL_(START|STOP|LINE)\b:?\s*(.*)")
+
+
+def exclusions(path):
+    """Line numbers left out of the report, with the reason for each range."""
+    excluded, ranges = set(), []
+    start = reason = None
+    with open(path, encoding="utf-8") as source:
+        for number, text in enumerate(source, 1):
+            found = MARKER.search(text)
+            if not found:
+                if start is not None:
+                    excluded.add(number)
+                continue
+            kind, why = found.group(1), found.group(2).strip()
+            if kind == "STOP":
+                if start is None:
+                    sys.exit(f"{path}:{number}: LCOV_EXCL_STOP without START")
+                ranges.append((start, number, reason))
+                start = None
+                continue
+            if not why:
+                sys.exit(f"{path}:{number}: LCOV_EXCL_{kind} needs a reason")
+            if kind == "LINE":
+                excluded.add(number)
+                ranges.append((number, number, why))
+            elif start is not None:
+                sys.exit(f"{path}:{number}: nested LCOV_EXCL_START")
+            else:
+                start, reason = number, why
+    if start is not None:
+        sys.exit(f"{path}:{start}: LCOV_EXCL_START without STOP")
+    return excluded, ranges
+
+
 def product(path, ignore):
     # Dependencies and the toolchain live outside the checkout.
     if not path.startswith(os.getcwd() + os.sep):
@@ -49,11 +89,19 @@ def main(argv):
     ignore = argv[argv.index("--ignore") + 1] if "--ignore" in argv else None
     files = {p: d for p, d in parse(source).items() if product(p, ignore)}
     root = os.path.commonpath(list(files)) if files else ""
+    excluded_ranges = []
+    for path, data in files.items():
+        excluded, ranges = exclusions(path)
+        for number in excluded:
+            data.pop(number, None)
+        excluded_ranges += [(os.path.relpath(path, root), *r) for r in ranges]
     total_lines = total_hit = 0
     rows = []
     with open(target, "w", encoding="utf-8") as out:
         for path in sorted(files):
             data = files[path]
+            if not data:
+                continue
             hit = sum(1 for count in data.values() if count > 0)
             out.write(f"SF:{path}\n")
             for number in sorted(data):
@@ -68,6 +116,10 @@ def main(argv):
         print(f"{name:<{width}}  {count:>6}  {count - hit:>6}  {100 * hit / count:>6.2f}%")
     percent = 100 * total_hit / total_lines if total_lines else 100.0
     print(f"{'TOTAL':<{width}}  {total_lines:>6}  {total_lines - total_hit:>6}  {percent:>6.2f}%")
+    if excluded_ranges:
+        print("\nExcluded from coverage:")
+        for name, first, last, why in sorted(excluded_ranges):
+            print(f"  {name}:{first}-{last}  {why}")
 
 
 if __name__ == "__main__":

@@ -55,6 +55,7 @@ trait Transport: Send {
     /// USB port reset of the whole device; the audio driver rebinds afterwards.
     fn reset(&mut self) -> Result<()>;
 }
+// LCOV_EXCL_START: libusb control transfers and resets need a physical unit
 struct UsbTransport {
     handle: rusb::DeviceHandle<rusb::Context>,
     profile: ProfileId,
@@ -118,6 +119,7 @@ impl Transport for UsbTransport {
         }
     }
 }
+// LCOV_EXCL_STOP
 
 // Upstream hardware reports transient I/O errors while streaming. Retry reads
 // once on the same bank; never replay a write with potentially real side effects.
@@ -867,6 +869,12 @@ impl DeviceManager {
             .into_iter()
             .map(|s| protocol::validate_setting(unit.profile, s))
             .collect::<Result<Vec<_>>>()?;
+        self.admit(unit, |state| {
+            state.jobs.push_back(Job { id: job, settings })
+        })
+    }
+    /// Hands work to a unit's worker while that incarnation accepts it.
+    fn admit(&self, unit: UnitId, work: impl FnOnce(&mut QueueState)) -> Result<()> {
         let registry = lock_registry(&self.registry);
         if self.registry.is_poisoned() {
             return Err(poisoned_owner());
@@ -884,7 +892,7 @@ impl DeviceManager {
                 "Captured device is not accepting work",
             ));
         }
-        state.jobs.push_back(Job { id: job, settings });
+        work(&mut state);
         queue.wake.notify_one();
         Ok(())
     }
@@ -892,26 +900,7 @@ impl DeviceManager {
     /// transfer in flight. The worker then retires and discovery reopens the
     /// device as a new incarnation once the audio driver has rebound.
     pub fn reset(&self, unit: UnitId) -> Result<()> {
-        let registry = lock_registry(&self.registry);
-        if self.registry.is_poisoned() {
-            return Err(poisoned_owner());
-        }
-        if registry.stopped {
-            return Err(cancelled());
-        }
-        let queue = registry
-            .units
-            .get(&unit)
-            .ok_or_else(|| OperationError::unavailable("Captured device incarnation is absent"))?;
-        let mut state = queue.lock_state();
-        if state.retiring || !state.ready {
-            return Err(OperationError::unavailable(
-                "Captured device is not accepting work",
-            ));
-        }
-        state.reset = true;
-        queue.wake.notify_one();
-        Ok(())
+        self.admit(unit, |state| state.reset = true)
     }
     pub fn rescan(&self) -> Result<()> {
         let stopped = lock_registry(&self.registry).stopped;

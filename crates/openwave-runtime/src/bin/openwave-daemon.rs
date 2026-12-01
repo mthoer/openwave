@@ -40,6 +40,7 @@ fn main() -> ExitCode {
         }
     }
 }
+// LCOV_EXCL_START: the service body holds host leases and runs the capture graph
 fn run(arguments: Arguments) -> Result<()> {
     if rustix::process::geteuid().is_root() {
         return Err(OperationError::unavailable(
@@ -66,10 +67,9 @@ fn run(arguments: Arguments) -> Result<()> {
             arguments.auto_recover,
             arguments.usb_reset_on_silence
         );
-        let forced = arguments.usb_reset_on_silence;
-        let mut audio = AudioManager::start(Arc::new(move || {
-            forced || openwave_runtime::usb_reset::preference_enabled()
-        }))?;
+        let mut audio = AudioManager::start(openwave_runtime::usb_reset::policy(
+            arguments.usb_reset_on_silence,
+        ))?;
         let readiness = audio.readiness();
         let mut health = match HealthMonitor::start(
             arguments.auto_recover,
@@ -103,3 +103,4 @@ fn run(arguments: Arguments) -> Result<()> {
     signal_hook::low_level::unregister(term);
     result
 }
+// LCOV_EXCL_STOP

@@ -3,6 +3,7 @@ use crate::{
     device::VendorDevice,
     diag::hexdump,
     paths::{Lease, RuntimePaths},
+    usb_reset::{ResetHost, ResetOutcome, SessionHost, reset_unit_with},
 };
 use clap::{Parser, Subcommand};
 use openwave_core::{
@@ -333,6 +334,24 @@ pub fn execute(
     }
     Ok(())
 }
+/// Port-resets `unit` regardless of mute, through a running GUI if there is one.
+pub fn reset(host: &dyn ResetHost, unit: UnitId, output: &mut dyn Write) -> Result<()> {
+    let outcome = reset_unit_with(host, unit, false)?;
+    writeln!(
+        output,
+        "{} at {:03}/{:03}: {}",
+        unit.profile.profile().display_name,
+        unit.bus,
+        unit.address,
+        if outcome == ResetOutcome::Delegated {
+            "reset requested from OpenWave"
+        } else {
+            "reset"
+        }
+    )?;
+    Ok(())
+}
+// LCOV_EXCL_START: every probe command first scans for and opens a physical unit
 pub fn cli() -> i32 {
     let args = Args::parse();
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -343,23 +362,14 @@ pub fn cli() -> i32 {
             .into_iter()
             .next()
             .ok_or_else(|| OperationError::unavailable("No supported USB device found"))?;
+        let unit = UnitId {
+            profile,
+            bus,
+            address,
+            incarnation: 0,
+        };
         if matches!(args.command, ProbeCommand::Reset) {
-            let unit = UnitId {
-                profile,
-                bus,
-                address,
-                incarnation: 0,
-            };
-            let outcome = crate::usb_reset::reset_unit(unit, false)?;
-            println!(
-                "{} at {bus:03}/{address:03}: {}",
-                profile.profile().display_name,
-                match outcome {
-                    crate::usb_reset::ResetOutcome::Delegated => "reset requested from OpenWave",
-                    _ => "reset",
-                }
-            );
-            return Ok(());
+            return reset(&SessionHost, unit, &mut io::stdout().lock());
         }
         let _vendor = Lease::vendor_control(None)?;
         args.command.validate(profile)?;
@@ -371,12 +381,7 @@ pub fn cli() -> i32 {
         println!(
             "Use only one supported unit when investigating a specific device. Dumps may contain serials."
         );
-        let mut device = VendorDevice::open(UnitId {
-            profile,
-            bus,
-            address,
-            incarnation: 0,
-        })?;
+        let mut device = VendorDevice::open(unit)?;
         let interrupt =
             signal_hook::flag::register(signal_hook::consts::SIGINT, cancelled.clone())?;
         let terminate =
@@ -406,3 +411,4 @@ pub fn cli() -> i32 {
         }
     }
 }
+// LCOV_EXCL_STOP

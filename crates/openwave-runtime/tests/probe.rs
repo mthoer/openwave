@@ -1,10 +1,14 @@
 use clap::Parser;
+use openwave_core::model::UnitId;
 use openwave_core::{
     model::{OperationError, Result},
     profiles::ProfileId,
 };
-use openwave_runtime::probe::{Args, ProbeCommand, ProbeDevice, execute};
-use std::{io::Cursor, sync::atomic::AtomicBool, time::Duration};
+use openwave_runtime::{
+    probe::{Args, ProbeCommand, ProbeDevice, execute, reset},
+    usb_reset::{ResetHost, ResetTarget},
+};
+use std::{cell::Cell, io::Cursor, rc::Rc, sync::atomic::AtomicBool, time::Duration};
 struct Device {
     profile: ProfileId,
     selectors: Vec<u16>,
@@ -281,4 +285,63 @@ fn dock_dump_uses_known_blocks_and_poke_preserves_primary_settings() {
         .0
         .is_err()
     );
+}
+
+struct Host {
+    gui: bool,
+    resets: Rc<Cell<usize>>,
+}
+struct Target(Rc<Cell<usize>>);
+impl ResetTarget for Target {
+    fn muted(&mut self) -> Result<bool> {
+        Ok(true)
+    }
+    fn reset(&mut self) -> Result<()> {
+        self.0.set(self.0.get() + 1);
+        Ok(())
+    }
+}
+impl ResetHost for Host {
+    fn delegate(&self, _: UnitId, only_if_unmuted: bool) -> Result<bool> {
+        assert!(!only_if_unmuted, "a manual reset must not depend on mute");
+        Ok(self.gui)
+    }
+    fn open(&self, _: UnitId) -> Result<Box<dyn ResetTarget>> {
+        Ok(Box::new(Target(self.resets.clone())))
+    }
+}
+
+#[test]
+fn reset_is_a_port_reset_not_a_vendor_transfer() {
+    let mut device = Device::new();
+    let (result, _) = run(&mut device, ProbeCommand::Reset, "");
+    assert!(result.is_err(), "execute never treats reset as a transfer");
+    assert!(device.writes.is_empty() && device.reads == 0);
+    let unit = UnitId {
+        profile: ProfileId::WaveXlr,
+        bus: 5,
+        address: 2,
+        incarnation: 0,
+    };
+    for (gui, expected, resets) in [
+        (false, "Wave XLR at 005/002: reset\n", 1),
+        (
+            true,
+            "Wave XLR at 005/002: reset requested from OpenWave\n",
+            0,
+        ),
+    ] {
+        let host = Host {
+            gui,
+            resets: Rc::default(),
+        };
+        let mut output = Vec::new();
+        reset(&host, unit, &mut output).unwrap();
+        assert_eq!(String::from_utf8(output).unwrap(), expected);
+        assert_eq!(
+            host.resets.get(),
+            resets,
+            "muted units still reset manually"
+        );
+    }
 }

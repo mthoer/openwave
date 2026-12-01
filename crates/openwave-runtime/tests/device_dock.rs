@@ -98,6 +98,7 @@ mod device {
         writes: Vec<u16>,
         short: Option<u16>,
         fail_write: Option<u16>,
+        resets: usize,
     }
     struct DockTransport(Arc<Mutex<DockMemory>>);
     impl Transport for DockTransport {
@@ -126,6 +127,7 @@ mod device {
             false
         }
         fn reset(&mut self) -> Result<()> {
+            fixture_lock(&self.0).resets += 1;
             Ok(())
         }
     }
@@ -144,6 +146,7 @@ mod device {
             writes: Vec::new(),
             short: None,
             fail_write: None,
+            resets: 0,
         }));
         let vendor = VendorDevice {
             unit: UnitId {
@@ -167,6 +170,15 @@ mod device {
             },
             memory,
         )
+    }
+
+    #[test]
+    fn reset_reaches_the_transport_without_any_vendor_transfer() {
+        let (mut backend, memory) = fixture();
+        backend.reset().unwrap();
+        let memory = fixture_lock(&memory);
+        assert_eq!(memory.resets, 1);
+        assert!(memory.reads.is_empty() && memory.writes.is_empty());
     }
 
     #[test]
