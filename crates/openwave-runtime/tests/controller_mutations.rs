@@ -531,6 +531,75 @@ fn corrupt_geometry_is_untouched_and_does_not_block_explicit_hardware_mute() {
     );
 }
 
+fn resets(f: &Rig) -> Vec<UnitId> {
+    f.drain()
+        .into_iter()
+        .filter_map(|command| match command {
+            BackendCommand::ResetDevice(unit) => Some(unit),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn automatic_reset_requires_a_known_unmuted_unit() {
+    let mut f = Rig::new(json!({}), json!({}), None);
+    let muted = unit(1, "A", true);
+    let mut unknown = unit(2, "B", false);
+    unknown.state = Observation::Unknown(OperationError::unavailable("no read yet"));
+    let live = unit(3, "C", false);
+    for unit in [&muted, &unknown, &live] {
+        f.incoming.send(BackendEvent::Unit(unit.clone())).unwrap();
+    }
+    f.barrier("units");
+    for refused in [&muted, &unknown] {
+        let id = f.submit(AppCommand::ResetDevice {
+            bus: refused.id.bus,
+            address: refused.id.address,
+            only_if_unmuted: true,
+        });
+        assert!(
+            matches!(f.result(id), CommandOutcome::Rejected(_)),
+            "silence from {:?} is expected or unproven",
+            refused.info.serial
+        );
+    }
+    assert!(resets(&f).is_empty());
+    f.apply(AppCommand::ResetDevice {
+        bus: live.id.bus,
+        address: live.id.address,
+        only_if_unmuted: true,
+    });
+    assert_eq!(resets(&f), vec![live.id]);
+}
+
+#[test]
+fn manual_reset_targets_the_current_incarnation_even_when_muted() {
+    let mut f = Rig::new(json!({}), json!({}), None);
+    let old = unit(1, "A", true);
+    f.incoming.send(BackendEvent::Unit(old.clone())).unwrap();
+    f.incoming.send(BackendEvent::UnitRetired(old.id)).unwrap();
+    let mut replacement = old.clone();
+    replacement.id.incarnation = 2;
+    f.incoming
+        .send(BackendEvent::Unit(replacement.clone()))
+        .unwrap();
+    f.barrier("replaced");
+    f.apply(AppCommand::ResetDevice {
+        bus: 1,
+        address: 1,
+        only_if_unmuted: false,
+    });
+    assert_eq!(resets(&f), vec![replacement.id]);
+    let absent = f.submit(AppCommand::ResetDevice {
+        bus: 1,
+        address: 9,
+        only_if_unmuted: false,
+    });
+    assert!(matches!(f.result(absent), CommandOutcome::Rejected(_)));
+    assert!(resets(&f).is_empty());
+}
+
 #[test]
 fn old_incarnation_cannot_receive_edits_after_replacement() {
     let mut f = Rig::new(json!({}), json!({}), None);
