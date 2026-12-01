@@ -70,17 +70,20 @@ jobs:
               || echo "::warning::GTK test $test failed"
           done
       - name: Run the disposable-root tests
-        # These tests need root on a filesystem that is thrown away afterwards
-        # and refuse to run otherwise. The runner VM is discarded after this
-        # job, so it is exactly that. Never run them as root on a real host.
+        # These tests need root on a filesystem that is thrown away afterwards,
+        # some in a user namespace of their own, and refuse to run otherwise.
+        # The runner VM is discarded after this job, so it is exactly that.
+        # Never run them as root on a real host.
         run: |
           source "$RUNNER_TEMP/coverage-env"
           cargo test --locked -p openwave-runtime --lib --test installation --no-run \
             --message-format=json > root-tests.json
           for binary in $(jq -r 'select(.profile.test and .executable) | .executable' root-tests.json); do
             for test in $("$binary" --list --ignored --format terse | sed -n 's/: test$//p'); do
-              sudo --preserve-env OPENWAVE_DISPOSABLE_ROOT=1 "$binary" --ignored --exact "$test" \
-                --test-threads=1 || echo "::warning::disposable-root test $test failed"
+              sudo --preserve-env OPENWAVE_DISPOSABLE_ROOT=1 OPENWAVE_DISPOSABLE_SUPERVISION_PROOF=yes \
+                unshare --user --map-root-user --pid --fork --mount-proc \
+                "$binary" --ignored --exact "$test" --test-threads=1 \
+                || echo "::warning::disposable-root test $test failed"
             done
           done
           sudo chown -R "$(id -u):$(id -g)" target
