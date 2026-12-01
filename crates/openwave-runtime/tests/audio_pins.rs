@@ -44,6 +44,53 @@ fn zero_only_restarts_and_mute_cannot_rearm_silence_allowance() {
     );
 }
 #[test]
+fn usb_reset_follows_a_failed_recycle_once_per_silence_incident() {
+    let now = Instant::now();
+    let mut watch = PinWatch::new(now);
+    watch.bytes(at(now, 30), false);
+    assert_eq!(
+        watch.step(at(now, 30), true, true, Some(false)),
+        PinAction::Restart
+    );
+    assert!(!watch.take_usb_reset(at(now, 30)), "recycle comes first");
+    watch.restarted(at(now, 31));
+    watch.bytes(at(now, 45), false);
+    watch.step(at(now, 45), true, true, Some(false));
+    assert!(!watch.take_usb_reset(at(now, 45)), "recycle still settling");
+    watch.bytes(at(now, 61), false);
+    watch.step(at(now, 61), true, true, Some(false));
+    assert_eq!(watch.status(), PinStatus::Silent);
+    assert!(watch.take_usb_reset(at(now, 61)));
+    watch.bytes(at(now, 200), false);
+    watch.step(at(now, 200), true, true, Some(false));
+    assert!(
+        !watch.take_usb_reset(at(now, 200)),
+        "one reset per incident"
+    );
+    // Signal ends the incident; a later silence may reset again.
+    watch.bytes(at(now, 201), true);
+    watch.bytes(at(now, 231), false);
+    assert_eq!(
+        watch.step(at(now, 231), true, true, Some(false)),
+        PinAction::Restart
+    );
+    watch.restarted(at(now, 232));
+    watch.bytes(at(now, 262), false);
+    watch.step(at(now, 262), true, true, Some(false));
+    assert!(watch.take_usb_reset(at(now, 262)));
+}
+#[test]
+fn muted_capture_never_authorizes_usb_reset() {
+    let now = Instant::now();
+    let mut watch = PinWatch::new(now);
+    for second in [30, 61, 92, 123] {
+        watch.bytes(at(now, second), false);
+        watch.step(at(now, second), true, true, Some(true));
+        assert!(!watch.take_usb_reset(at(now, second)));
+    }
+    assert_eq!(watch.status(), PinStatus::Healthy);
+}
+#[test]
 fn unknown_graph_or_mute_never_authorizes_recycle() {
     let now = Instant::now();
     let mut watch = PinWatch::new(now);

@@ -37,7 +37,9 @@ pub struct Sidebar {
     autostart: adw::SwitchRow,
     hidden_autostart: adw::SwitchRow,
     tray_color: adw::ComboRow,
+    usb_reset_on_silence: adw::SwitchRow,
     info: adw::ExpanderRow,
+    reset: adw::ActionRow,
     firmware: gtk::Label,
     api: gtk::Label,
     serial: gtk::Label,
@@ -231,6 +233,13 @@ impl Sidebar {
             .model(&colors)
             .build();
         settings.add(&tray_color);
+        let usb_reset_on_silence = adw::SwitchRow::builder()
+            .title("Reset silent microphone")
+            .subtitle(
+                "The capture service resets a device that records only silence. Never while muted.",
+            )
+            .build();
+        settings.add(&usb_reset_on_silence);
 
         let info_group = adw::PreferencesGroup::new();
         content.append(&info_group);
@@ -239,6 +248,30 @@ impl Sidebar {
         let firmware = info_row(&info, "Firmware");
         let api = info_row(&info, "API");
         let serial = info_row(&info, "Serial");
+        let reset_button = gtk::Button::builder()
+            .label("Reset")
+            .valign(gtk::Align::Center)
+            .build();
+        let reset = adw::ActionRow::builder()
+            .title("Reset USB connection")
+            .subtitle("Like replugging; fixes a microphone that records only silence")
+            .activatable_widget(&reset_button)
+            .build();
+        reset.add_suffix(&reset_button);
+        info_group.add(&reset);
+        {
+            let interaction = interaction.clone();
+            let submit = submit.clone();
+            reset_button.connect_clicked(move |_| {
+                if let Some(unit) = interaction.selected() {
+                    submit(AppCommand::ResetDevice {
+                        bus: unit.bus,
+                        address: unit.address,
+                        only_if_unmuted: false,
+                    });
+                }
+            });
+        }
 
         for (row, setting) in [
             (&mute, DeviceSetting::Mute as fn(bool) -> DeviceSetting),
@@ -351,6 +384,7 @@ impl Sidebar {
         }
         {
             let interaction = interaction.clone();
+            let submit = submit.clone();
             tray_color.connect_selected_notify(move |row| {
                 if !interaction.accepting() {
                     return;
@@ -363,6 +397,20 @@ impl Sidebar {
                 submit(AppCommand::SetPreferences {
                     changes: PreferencesEdit {
                         tray_icon_color: Some(color.into()),
+                        ..PreferencesEdit::default()
+                    },
+                });
+            });
+        }
+        {
+            let interaction = interaction.clone();
+            usb_reset_on_silence.connect_active_notify(move |row| {
+                if !interaction.accepting() {
+                    return;
+                }
+                submit(AppCommand::SetPreferences {
+                    changes: PreferencesEdit {
+                        usb_reset_on_silence: Some(row.is_active()),
                         ..PreferencesEdit::default()
                     },
                 });
@@ -390,7 +438,9 @@ impl Sidebar {
             autostart,
             hidden_autostart,
             tray_color,
+            usb_reset_on_silence,
             info,
+            reset,
             firmware,
             api,
             serial,
@@ -462,6 +512,8 @@ impl Sidebar {
         self.headphones
             .set_sensitive(controls_ready && selected.is_some());
         self.info.set_sensitive(selected.is_some());
+        self.reset
+            .set_sensitive(controls_ready && selected.is_some());
         self.phantom
             .set_visible(selected.is_some_and(|unit| unit.id.profile.profile().has_phantom()));
         self.low_z
@@ -496,6 +548,9 @@ impl Sidebar {
         self.hidden_autostart
             .set_sensitive(accepting && snapshot.autostart);
         self.tray_color.set_sensitive(accepting);
+        self.usb_reset_on_silence.set_sensitive(accepting);
+        self.usb_reset_on_silence
+            .set_active(snapshot.preferences.usb_reset_on_silence);
         // Artwork availability must never select or persist a different preference.
         self.tray_color
             .set_selected(match snapshot.preferences.tray_icon_color.as_str() {

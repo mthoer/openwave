@@ -22,6 +22,7 @@ mod device {
         fail_polls: AtomicBool,
         failed_polls: AtomicUsize,
         opens: AtomicUsize,
+        resets: AtomicUsize,
     }
     struct ReleaseGate(Arc<Fixture>);
     impl Drop for ReleaseGate {
@@ -101,6 +102,10 @@ mod device {
         fn unresponsive(&self) -> bool {
             self.fixture.fail_polls.load(Ordering::SeqCst)
         }
+        fn reset(&mut self) -> Result<()> {
+            self.fixture.resets.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
     }
     fn fixture(
         addresses: &[u8],
@@ -130,6 +135,7 @@ mod device {
                 fail_polls: AtomicBool::new(false),
                 failed_polls: AtomicUsize::new(0),
                 opens: AtomicUsize::new(0),
+                resets: AtomicUsize::new(0),
             }),
             written,
             dropped,
@@ -149,6 +155,38 @@ mod device {
                 _ => {}
             }
         }
+    }
+
+    #[test]
+    fn reset_runs_on_the_owner_then_reopens_a_new_incarnation() {
+        let (fixture, _written, dropped, _) = fixture(&[1], 0);
+        let (mut manager, events) =
+            DeviceManager::start_with(Arc::new(Factory(fixture.clone()))).unwrap();
+        let first = connected(&events);
+        manager.reset(first).unwrap();
+        loop {
+            match event(&events) {
+                DeviceEvent::Retired(unit) => {
+                    assert_eq!(unit, first);
+                    break;
+                }
+                DeviceEvent::Error { error, .. } => panic!("{error}"),
+                _ => {}
+            }
+        }
+        assert_eq!(dropped.recv_timeout(Duration::from_secs(5)).unwrap(), first);
+        assert_eq!(fixture.resets.load(Ordering::SeqCst), 1);
+        assert!(
+            manager.reset(first).is_err(),
+            "a retired incarnation accepts no further reset"
+        );
+        // A completed reset is not an unresponsive unit: it is not suppressed.
+        manager.rescan().unwrap();
+        let second = connected(&events);
+        assert_eq!((second.bus, second.address), (first.bus, first.address));
+        assert_ne!(second.incarnation, first.incarnation);
+        assert_eq!(fixture.resets.load(Ordering::SeqCst), 1);
+        manager.stop().unwrap();
     }
 
     #[test]

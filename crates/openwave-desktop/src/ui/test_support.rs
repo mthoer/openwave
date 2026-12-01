@@ -168,6 +168,7 @@ impl Backend for FixtureBackend {
             BackendCommand::Autostart { .. } => Err(self.forbidden("autostart")),
             BackendCommand::Setup { .. } => Err(self.forbidden("setup")),
             BackendCommand::Rescan => Err(self.forbidden("rescan")),
+            BackendCommand::ResetDevice(_) => Err(self.forbidden("reset device")),
             BackendCommand::Activate => Err(self.forbidden("activation")),
         }
     }

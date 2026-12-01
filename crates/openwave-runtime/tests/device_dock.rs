@@ -125,6 +125,9 @@ mod device {
         fn unresponsive(&self) -> bool {
             false
         }
+        fn reset(&mut self) -> Result<()> {
+            Ok(())
+        }
     }
     fn fixture() -> (SyncedDevice, Arc<Mutex<DockMemory>>) {
         let mut settings = vec![0xa5; 38];

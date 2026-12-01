@@ -16,6 +16,8 @@
   <a href="#how-it-works">How it works</a>
 </p>
 
+> **Fork note:** this fork of [rikkichy/openwave](https://github.com/rikkichy/openwave) adds a USB reset for units that record only digital silence (manual and opt-in automatic), plus Fedora Atomic build tooling. See [Microphone records only silence](docs/troubleshooting.md#microphone-records-only-silence).
+
 OpenWave is an open-source, reverse-engineered alternative to Elgato Wave Link for controlling **Wave XLR**, **XLR Dock**, and **Wave:3** hardware on Linux. Adjust your microphone and headphones from a native desktop app, and route application and capture audio through a PipeWire mixing matrix. OpenWave is an independent project, not an Elgato product.
 
 ## Features
@@ -24,6 +26,7 @@ OpenWave is an open-source, reverse-engineered alternative to Elgato Wave Link f
 - **Microphone controls** — Adjust gain and mute, with 48 V phantom power on supported XLR devices.
 - **Headphone controls** — Set volume, enable low impedance mode on supported devices, or adjust the Wave:3 monitor mix.
 - **Hardware and system sync** — Polling at 10 Hz tracks physical buttons and knobs. Hardware mute and headphone volume synchronize with PipeWire/ALSA.
+- **Silent-microphone recovery** — Reset a unit's USB connection from the device panel or `openwave-probe reset`, or let the capture service do it once a recycled keepalive still records only exact zeros. Never resets a muted unit.
 - **Hotplug and capture readiness** — Adding or removing a device preserves other connected units. The daemon maintains a keepalive per Wave input; the mixer requires raw capture readiness before Wave playback.
 - **Dynamic mixing** — Add application or hardware sources, independent mixes, per-send levels and outputs, with published capture inputs for OBS and voice applications.
 - **Scenes and remote controls** — Recall matrix levels and serial-bound hardware settings, or control the running app through typed session-bus actions. Scenes never include phantom power.
@@ -144,7 +147,7 @@ rules. This is not hardware/audio or GUI acceptance.
 
 ### Bazzite / Fedora Atomic
 
-Use the [native host checkout or user-prefix installation](docs/install-bazzite.md). Do not use the mutable-distribution installer to modify an Atomic system, or assume a distrobox has host USB, ALSA and PipeWire integration.
+Use the [native host checkout or user-prefix installation](docs/install-bazzite.md); `scripts/atomic-dev.sh` builds in a matching distrobox so no development packages need layering. Do not use the mutable-distribution installer to modify an Atomic system, or assume a distrobox has host USB, ALSA and PipeWire integration.
 
 ### Flatpak (experimental)
 
@@ -216,7 +219,7 @@ openwave-daemon --version
 # openwave-daemon --auto-recover  # explicitly permits bounded disruptive remedies
 ```
 
-Do not start a second daemon beside the installed service. `--auto-recover` permits bounded card-profile cycles and sink suspend/resume on confirmed faults; it does not promise to repair every silent device. Capture xruns and no-data faults share a recovery budget; muted, unknown, absent or recreated observations cannot refill it. See [troubleshooting](docs/troubleshooting.md).
+Do not start a second daemon beside the installed service. `--usb-reset-on-silence` turns on the silent-microphone USB reset regardless of the GUI setting; see [troubleshooting](docs/troubleshooting.md#microphone-records-only-silence). `--auto-recover` permits bounded card-profile cycles and sink suspend/resume on confirmed faults; it does not promise to repair every silent device. Capture xruns and no-data faults share a recovery budget; muted, unknown, absent or recreated observations cannot refill it. See [troubleshooting](docs/troubleshooting.md).
 
 ### Uninstall
 

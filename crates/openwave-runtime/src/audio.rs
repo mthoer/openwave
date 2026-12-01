@@ -1,6 +1,7 @@
 use crate::{
     meter::{CaptureReadiness, CaptureTap, PcmPeak, nonblocking},
     process::{CommandRunner, OwnedChild},
+    usb_reset::{ResetOutcome, reset_silent_card},
 };
 use openwave_core::{
     health::parse_health_graph,
@@ -48,6 +49,9 @@ pub struct PinWatch {
     silence_since: Instant,
     received: bool,
     silence_spent: bool,
+    /// The keepalive was restarted during the current silence incident.
+    recycled: bool,
+    reset_spent: bool,
     status: PinStatus,
 }
 impl PinWatch {
@@ -58,6 +62,8 @@ impl PinWatch {
             silence_since: now,
             received: false,
             silence_spent: false,
+            recycled: false,
+            reset_spent: false,
             status: PinStatus::Starting,
         }
     }
@@ -67,6 +73,7 @@ impl PinWatch {
         self.silence_since = now;
         self.received = false;
         self.status = PinStatus::Starting;
+        self.recycled = self.silence_spent;
         // Neither helper start nor a mute observation rearms silence recovery.
     }
     pub fn bytes(&mut self, at: Instant, nonzero: bool) {
@@ -75,10 +82,26 @@ impl PinWatch {
         if nonzero {
             self.silence_since = at;
             self.silence_spent = false;
+            self.recycled = false;
+            self.reset_spent = false;
         }
     }
     pub fn status(&self) -> PinStatus {
         self.status
+    }
+    /// Once per silence incident, after recycling the keepalive did not bring
+    /// back signal, permit a USB reset. Only real signal rearms it; mute never
+    /// reaches here because muted capture is not Silent.
+    pub fn take_usb_reset(&mut self, now: Instant) -> bool {
+        if self.status != PinStatus::Silent
+            || !self.recycled
+            || self.reset_spent
+            || now.saturating_duration_since(self.silence_since) < SILENCE
+        {
+            return false;
+        }
+        self.reset_spent = true;
+        true
     }
     pub fn step(
         &mut self,
@@ -144,6 +167,8 @@ pub struct CaptureNode {
     pub name: String,
     pub identity: NodeIdentity,
     pub muted: Option<bool>,
+    /// ALSA card number, the route from the capture to its USB unit.
+    pub card: Option<u32>,
 }
 /// Unknown/ambiguous mute stays unknown; a malformed graph is not an unplug.
 pub fn capture_nodes(value: &Value) -> Result<Vec<CaptureNode>> {
@@ -190,6 +215,7 @@ pub fn capture_nodes(value: &Value) -> Result<Vec<CaptureNode>> {
                 name,
                 identity: node.identity,
                 muted,
+                card: integer(&object["info"]["props"]["api.alsa.pcm.card"]),
             })
         })
         .collect()
@@ -382,14 +408,16 @@ pub struct AudioManager {
     join: Option<JoinHandle<Result<()>>>,
 }
 impl AudioManager {
-    pub fn start() -> Result<Self> {
+    /// `usb_reset` is asked whether a unit whose capture stays digitally silent
+    /// after its keepalive was recycled may be reset now.
+    pub fn start(usb_reset: Arc<dyn Fn() -> bool + Send + Sync>) -> Result<Self> {
         let cancel = Arc::new(AtomicBool::new(false));
         let readiness = CaptureReadiness::default();
         let (wake, receiver) = mpsc::channel();
         let (worker_cancel, worker_bank) = (cancel.clone(), readiness.clone());
         let join = thread::Builder::new()
             .name("openwave-audio".into())
-            .spawn(move || audio_loop(worker_cancel, worker_bank, receiver))?;
+            .spawn(move || audio_loop(worker_cancel, worker_bank, receiver, usb_reset))?;
         Ok(Self {
             cancel,
             wake,
@@ -420,6 +448,7 @@ fn audio_loop(
     cancel: Arc<AtomicBool>,
     bank: CaptureReadiness,
     wake: mpsc::Receiver<()>,
+    usb_reset: Arc<dyn Fn() -> bool + Send + Sync>,
 ) -> Result<()> {
     let runner = CommandRunner::new(cancel.clone());
     let mut pins: HashMap<String, Pin> = HashMap::new();
@@ -506,6 +535,24 @@ fn audio_loop(
                 );
                 if let Err(error) = pin.start(&bank) {
                     log::error!("Restarting capture {}: {error}", pin.node.name);
+                }
+            } else if pin.watch.status() == PinStatus::Silent
+                && usb_reset()
+                && pin.watch.take_usb_reset(now)
+            {
+                let Some(card) = pin.node.card else {
+                    log::error!("Capture {} has no ALSA card; cannot reset", pin.node.name);
+                    continue;
+                };
+                log::warn!(
+                    "Capture {} still silent after recycling; resetting its USB unit",
+                    pin.node.name
+                );
+                match reset_silent_card(card) {
+                    Ok(ResetOutcome::Delegated) => log::info!("USB reset requested from the GUI"),
+                    Ok(ResetOutcome::Reset) => log::info!("USB unit reset"),
+                    Ok(ResetOutcome::Muted) => log::info!("Unit is hardware-muted; no reset"),
+                    Err(error) => log::error!("USB reset of card {card}: {error}"),
                 }
             }
         }

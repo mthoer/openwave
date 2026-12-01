@@ -119,6 +119,14 @@ pub enum AppCommand {
     ToggleDeviceMute {
         unit: UnitId,
     },
+    /// USB port reset of the unit at this bus address, the remedy for units that
+    /// stream only digital silence. Automatic callers set `only_if_unmuted`: a
+    /// hardware-muted unit legitimately delivers silence.
+    ResetDevice {
+        bus: u8,
+        address: u8,
+        only_if_unmuted: bool,
+    },
     SetGainLock {
         locked: bool,
     },
@@ -363,6 +371,7 @@ pub enum BackendCommand {
         mixes: Mixes,
     },
     Rescan,
+    ResetDevice(UnitId),
     Activate,
 }
 

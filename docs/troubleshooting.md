@@ -59,6 +59,18 @@ Suspending/resuming the affected sink or cycling its card profile is disruptive 
 
 Meters preserve the Python mono-downmix policy and settle to zero below a `0.004` PCM quiet floor. A low meter reading is not proof that a published mix is silent; source/send/master volume coordinates have a cubic PCM boundary. Anti-phase stereo can cancel in a mono meter even when individual channels contain signal.
 
+## Microphone records only silence
+
+Some units return from another host, typically Wave Link on Windows or macOS, in a state where USB capture runs but every sample is exactly zero, even with high gain and phantom power. PipeWire shows a running source; `arecord` on the raw ALSA device is silent as well. Restarting PipeWire clients does not help. A USB port reset does, the same as replugging the cable:
+
+- **Device panel → Reset USB connection** in the running GUI.
+- `openwave-probe reset` from a terminal. It asks a running GUI to perform the reset, or resets the first supported unit itself. It needs the USB permission rule, not sudo.
+- **Application settings → Reset silent microphone** lets the capture service do this automatically. It first recycles its own keepalive, as before; if the capture is still exactly zero 30 seconds later, it resets the unit once per silence incident. Real signal rearms it.
+
+Hardware mute also produces exact zeros. The automatic path therefore resets only a unit known to be unmuted: through the GUI, which reads the hardware mute and checks it before acting, or, without a GUI, by reading the unit's mute itself under the vendor-control lease. Muted, unknown or ambiguous state means no reset. `openwave-daemon --usb-reset-on-silence` enables the same behaviour independently of the GUI setting.
+
+After a reset the kernel rebinds the audio driver, so the capture node and the device panel reconnect within a few seconds. Applications recording at that moment may need to reselect the input.
+
 ## Capture keepalive and health policy
 
 The native daemon maintains one capture pin per supported Wave input and releases pins on shutdown. The mixer separately confirms raw capture readiness before Wave playback. Owned keepalive restart is normal operation, separate from permission to cycle hardware profiles.

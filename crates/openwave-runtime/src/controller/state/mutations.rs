@@ -372,6 +372,27 @@ impl Controller {
                 };
                 self.device_setting(id, unit, DeviceSetting::Mute(!muted), EditTiming::Immediate)?;
             }
+            AppCommand::ResetDevice {
+                bus,
+                address,
+                only_if_unmuted,
+            } => {
+                let snapshot = self
+                    .units
+                    .values()
+                    .find(|unit| unit.id.bus == bus && unit.id.address == address)
+                    .ok_or_else(|| {
+                        OperationError::unavailable("No connected unit at that USB address")
+                    })?;
+                if only_if_unmuted && snapshot.state.known().is_none_or(|state| state.muted) {
+                    return Err(OperationError::new(
+                        ErrorCode::Busy,
+                        "Device is muted or its mute is unknown; silence is expected",
+                    ));
+                }
+                let unit = snapshot.id;
+                self.backend.dispatch(BackendCommand::ResetDevice(unit))?;
+            }
             AppCommand::SetGainLock { locked } => {
                 let mut preferences = self.store.preferences.value().clone();
                 preferences.gain_locked = locked;
@@ -399,6 +420,9 @@ impl Controller {
                 }
                 if let Some(color) = changes.tray_icon_color {
                     preferences.tray_icon_color = color;
+                }
+                if let Some(enabled) = changes.usb_reset_on_silence {
+                    preferences.usb_reset_on_silence = enabled;
                 }
                 self.store.preferences.replace(preferences)?;
                 self.view.preferences = Arc::new(self.store.preferences.value().clone());

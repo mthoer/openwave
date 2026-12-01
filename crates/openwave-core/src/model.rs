@@ -600,6 +600,8 @@ pub struct Preferences {
     pub offered_capture_nodes: Vec<String>,
     pub gain_locked: bool,
     pub tray_icon_color: String,
+    /// Lets the capture daemon USB-reset an unmuted unit stuck in digital silence.
+    pub usb_reset_on_silence: bool,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -612,6 +614,7 @@ impl Default for Preferences {
             offered_capture_nodes: Vec::new(),
             gain_locked: false,
             tray_icon_color: "white".into(),
+            usb_reset_on_silence: false,
             extra: Map::new(),
         }
     }
@@ -635,6 +638,7 @@ impl Preferences {
         }
         prefs.maximized = take_bool(&mut map, "maximized", false)?;
         prefs.gain_locked = take_bool(&mut map, "gain_locked", false)?;
+        prefs.usb_reset_on_silence = take_bool(&mut map, "usb_reset_on_silence", false)?;
         prefs.tray_icon_color = take_string(&mut map, "tray_icon_color", "white")?;
         if !["white", "black"].contains(&prefs.tray_icon_color.as_str()) {
             return Err(OperationError::invalid(
@@ -655,6 +659,7 @@ pub struct PreferencesEdit {
     pub maximized: Option<bool>,
     pub offered_capture_nodes: Option<Vec<String>>,
     pub tray_icon_color: Option<String>,
+    pub usb_reset_on_silence: Option<bool>,
 }
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DesiredState {

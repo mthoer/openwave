@@ -17,5 +17,6 @@ pub mod service;
 pub mod setup;
 pub mod store;
 pub mod uninstall;
+pub mod usb_reset;
 
 pub use openwave_core::VERSION;

@@ -536,6 +536,18 @@ fn check_gui_owner(allowed: Option<&str>) -> Result<()> {
             "Only an existing unique session-bus owner can be allowed",
         ));
     }
+    let connection = session_bus()?;
+    match gui_owner(&connection)? {
+        Some(owner) if allowed != Some(owner.as_str()) => Err(OperationError::new(
+            ErrorCode::Busy,
+            "Another OpenWave GUI owns vendor control; close it before opening USB",
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// The desktop session bus, refusing addresses that could autolaunch a bus.
+pub(crate) fn session_bus() -> Result<gio::DBusConnection> {
     let address = nonempty_env("DBUS_SESSION_BUS_ADDRESS").ok_or_else(|| {
         OperationError::unavailable("An existing desktop session-bus address is required to verify vendor-control ownership")
     })?;
@@ -551,7 +563,7 @@ fn check_gui_owner(allowed: Option<&str>) -> Result<()> {
             "Refusing a session-bus address that could autolaunch another process",
         ));
     }
-    let connection = gio::DBusConnection::for_address_sync(
+    gio::DBusConnection::for_address_sync(
         address,
         gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
             | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
@@ -560,7 +572,11 @@ fn check_gui_owner(allowed: Option<&str>) -> Result<()> {
     )
     .map_err(|error| {
         OperationError::unavailable(format!("Cannot establish existing GUI ownership: {error}"))
-    })?;
+    })
+}
+
+/// Unique bus name of the running OpenWave GUI, if any.
+pub(crate) fn gui_owner(connection: &gio::DBusConnection) -> Result<Option<String>> {
     let reply = connection.call_sync(
         Some("org.freedesktop.DBus"),
         "/org/freedesktop/DBus",
@@ -577,19 +593,13 @@ fn check_gui_owner(allowed: Option<&str>) -> Result<()> {
             let (owner,) = reply
                 .get::<(String,)>()
                 .ok_or_else(|| identity_error("Malformed GUI owner response"))?;
-            if allowed != Some(owner.as_str()) {
-                return Err(OperationError::new(
-                    ErrorCode::Busy,
-                    "Another OpenWave GUI owns vendor control; close it before opening USB",
-                ));
-            }
-            Ok(())
+            Ok(Some(owner))
         }
         Err(error)
             if gio::DBusError::remote_error(&error).as_deref()
                 == Some("org.freedesktop.DBus.Error.NameHasNoOwner") =>
         {
-            Ok(())
+            Ok(None)
         }
         Err(error) => Err(OperationError::unavailable(format!(
             "Cannot verify GUI ownership: {error}"

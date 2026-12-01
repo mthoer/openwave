@@ -21,6 +21,10 @@ struct Arguments {
     /// Allow bounded card-profile cycles and sink suspend/resume on confirmed faults
     #[arg(long)]
     auto_recover: bool,
+    /// Reset an unmuted Wave unit over USB when its capture stays digitally
+    /// silent, regardless of the GUI's "Reset silent microphone" setting
+    #[arg(long)]
+    usb_reset_on_silence: bool,
 }
 fn main() -> ExitCode {
     // Clap exits for informational options before paths, leases, signals or workers.
@@ -58,10 +62,14 @@ fn run(arguments: Arguments) -> Result<()> {
     };
     let result = (|| -> Result<()> {
         log::info!(
-            "Starting OpenWave audio daemon (auto-recover: {})",
-            arguments.auto_recover
+            "Starting OpenWave audio daemon (auto-recover: {}, USB reset on silence: {})",
+            arguments.auto_recover,
+            arguments.usb_reset_on_silence
         );
-        let mut audio = AudioManager::start()?;
+        let forced = arguments.usb_reset_on_silence;
+        let mut audio = AudioManager::start(Arc::new(move || {
+            forced || openwave_runtime::usb_reset::preference_enabled()
+        }))?;
         let readiness = audio.readiness();
         let mut health = match HealthMonitor::start(
             arguments.auto_recover,

@@ -45,6 +45,7 @@ impl ActionRegistry {
             ("save-scene", String::static_variant_type()),
             ("delete-scene", String::static_variant_type()),
             ("toggle-fx", <(String, String)>::static_variant_type()),
+            ("reset-device", <(u32, u32, bool)>::static_variant_type()),
         ] {
             let action = gio::SimpleAction::new(name, Some(&signature));
             let runtime = handle.clone();
@@ -198,6 +199,19 @@ fn command(name: &str, value: &Variant) -> Result<AppCommand> {
         "delete-scene" => AppCommand::DeleteScene {
             scene: SceneId::new(parameter::<String>(value)?)?,
         },
+        "reset-device" => {
+            let (bus, address, only_if_unmuted): (u32, u32, bool) = parameter(value)?;
+            let (Ok(bus), Ok(address)) = (u8::try_from(bus), u8::try_from(address)) else {
+                return Err(OperationError::invalid(
+                    "USB bus and address must be below 256",
+                ));
+            };
+            AppCommand::ResetDevice {
+                bus,
+                address,
+                only_if_unmuted,
+            }
+        }
         _ => return Err(OperationError::invalid("Unknown remote action")),
     })
 }

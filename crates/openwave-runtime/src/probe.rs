@@ -95,6 +95,9 @@ pub enum ProbeCommand {
         #[arg(long)]
         yes: bool,
     },
+    /// USB port reset, like replugging; recovers a unit that records only
+    /// silence. Runs through the open OpenWave GUI when there is one.
+    Reset,
 }
 impl ProbeCommand {
     /// Validate again for non-CLI callers, before any config read or write.
@@ -265,6 +268,11 @@ pub fn execute(
                 }
             }
         }
+        ProbeCommand::Reset => {
+            return Err(OperationError::invalid(
+                "Reset is a USB port reset, not a vendor transfer",
+            ));
+        }
         ProbeCommand::Poke {
             offset,
             byte,
@@ -331,11 +339,29 @@ pub fn cli() -> i32 {
     let result = (|| -> Result<()> {
         let paths = RuntimePaths::discover()?;
         let _installation = Lease::installation_shared(&paths.identity)?;
-        let _vendor = Lease::vendor_control(None)?;
         let (profile, bus, address) = VendorDevice::scan()?
             .into_iter()
             .next()
             .ok_or_else(|| OperationError::unavailable("No supported USB device found"))?;
+        if matches!(args.command, ProbeCommand::Reset) {
+            let unit = UnitId {
+                profile,
+                bus,
+                address,
+                incarnation: 0,
+            };
+            let outcome = crate::usb_reset::reset_unit(unit, false)?;
+            println!(
+                "{} at {bus:03}/{address:03}: {}",
+                profile.profile().display_name,
+                match outcome {
+                    crate::usb_reset::ResetOutcome::Delegated => "reset requested from OpenWave",
+                    _ => "reset",
+                }
+            );
+            return Ok(());
+        }
+        let _vendor = Lease::vendor_control(None)?;
         args.command.validate(profile)?;
         let p = profile.profile();
         println!(

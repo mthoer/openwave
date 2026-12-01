@@ -52,6 +52,8 @@ trait Transport: Send {
     fn read(&mut self, selector: u16, bytes: &mut [u8]) -> Result<usize>;
     fn write(&mut self, selector: u16, bytes: &[u8]) -> Result<usize>;
     fn unresponsive(&self) -> bool;
+    /// USB port reset of the whole device; the audio driver rebinds afterwards.
+    fn reset(&mut self) -> Result<()>;
 }
 struct UsbTransport {
     handle: rusb::DeviceHandle<rusb::Context>,
@@ -107,6 +109,13 @@ impl Transport for UsbTransport {
     }
     fn unresponsive(&self) -> bool {
         self.timed_out
+    }
+    fn reset(&mut self) -> Result<()> {
+        match self.handle.reset() {
+            // libusb reports a device that re-enumerated during the reset as gone.
+            Ok(()) | Err(rusb::Error::NotFound) => Ok(()),
+            Err(error) => Err(OperationError::unavailable(format!("USB reset: {error}"))),
+        }
     }
 }
 
@@ -303,6 +312,12 @@ impl VendorDevice {
         })?;
         let count = self.read_raw(p.wvalue_meter, &mut bytes[..p.meter_len])?;
         protocol::decode_meters(self.unit.profile, &bytes[..count])
+    }
+    /// Port-resets the device, as a replug would. Recovers units that stream
+    /// only digital silence after another host left them in a stale state.
+    /// The handle must not be used afterwards; reopen through discovery.
+    pub fn reset(&mut self) -> Result<()> {
+        self.transport.reset()
     }
     fn write_changes(&mut self, before: &ConfigBuffer, after: &ConfigBuffer) -> Result<()> {
         if before.profile() != self.unit.profile || after.profile() != self.unit.profile {
@@ -659,6 +674,7 @@ trait UnitBackend: Send {
     fn poll(&mut self) -> Result<(DeviceState, Vec<OperationIssue>)>;
     fn apply(&mut self, settings: &[DeviceSetting]) -> Result<DeviceState>;
     fn unresponsive(&self) -> bool;
+    fn reset(&mut self) -> Result<()>;
 }
 struct SyncedDevice {
     vendor: VendorDevice,
@@ -709,6 +725,9 @@ impl UnitBackend for SyncedDevice {
     fn unresponsive(&self) -> bool {
         self.vendor.transport.unresponsive()
     }
+    fn reset(&mut self) -> Result<()> {
+        self.vendor.reset()
+    }
 }
 trait DeviceFactory: Send + Sync {
     fn scan(&self) -> Result<Vec<(ProfileId, u8, u8)>>;
@@ -743,6 +762,7 @@ struct QueueState {
     ready: bool,
     retiring: bool,
     unplugged: bool,
+    reset: bool,
     jobs: VecDeque<Job>,
 }
 #[derive(Default)]
@@ -868,6 +888,31 @@ impl DeviceManager {
         queue.wake.notify_one();
         Ok(())
     }
+    /// Resets the unit through its own worker, so no other code holds a
+    /// transfer in flight. The worker then retires and discovery reopens the
+    /// device as a new incarnation once the audio driver has rebound.
+    pub fn reset(&self, unit: UnitId) -> Result<()> {
+        let registry = lock_registry(&self.registry);
+        if self.registry.is_poisoned() {
+            return Err(poisoned_owner());
+        }
+        if registry.stopped {
+            return Err(cancelled());
+        }
+        let queue = registry
+            .units
+            .get(&unit)
+            .ok_or_else(|| OperationError::unavailable("Captured device incarnation is absent"))?;
+        let mut state = queue.lock_state();
+        if state.retiring || !state.ready {
+            return Err(OperationError::unavailable(
+                "Captured device is not accepting work",
+            ));
+        }
+        state.reset = true;
+        queue.wake.notify_one();
+        Ok(())
+    }
     pub fn rescan(&self) -> Result<()> {
         let stopped = lock_registry(&self.registry).stopped;
         if self.registry.is_poisoned() {
@@ -966,7 +1011,11 @@ fn unit_worker(
             loop {
                 let job = {
                     let mut state = queue.lock_state();
-                    while !state.retiring && state.jobs.is_empty() && Instant::now() < next_poll {
+                    while !state.retiring
+                        && !state.reset
+                        && state.jobs.is_empty()
+                        && Instant::now() < next_poll
+                    {
                         let timeout = next_poll.saturating_duration_since(Instant::now());
                         state = match queue.wake.wait_timeout(state, timeout) {
                             Ok((state, _)) => state,
@@ -983,6 +1032,13 @@ fn unit_worker(
                     }
                     if state.retiring {
                         break;
+                    }
+                    if state.reset {
+                        // Queued jobs are cancelled by retirement below.
+                        state.ready = false;
+                        drop(state);
+                        log::info!("Resetting USB unit {}:{}", unit.bus, unit.address);
+                        return device.reset();
                     }
                     // A due poll cannot starve behind a stream of writes.
                     if Instant::now() >= next_poll {

@@ -96,6 +96,9 @@ mod device {
         fn unresponsive(&self) -> bool {
             false
         }
+        fn reset(&mut self) -> Result<()> {
+            Ok(())
+        }
     }
     struct AlsaState {
         values: [i32; 3],

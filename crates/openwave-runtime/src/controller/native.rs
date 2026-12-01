@@ -482,6 +482,7 @@ impl Backend for NativeBackend {
                 .ok_or_else(|| OperationError::unavailable("Integration worker is stopped"))?
                 .send(HostCommand::Setup { job, mixes })?,
             BackendCommand::Rescan => self.active()?.devices.rescan()?,
+            BackendCommand::ResetDevice(unit) => self.active()?.devices.reset(unit)?,
             BackendCommand::Activate => self.activate()?,
         }
         Ok(())
