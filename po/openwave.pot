@@ -1108,6 +1108,14 @@ msgstr ""
 msgid "Capture service configured"
 msgstr ""
 
+#: crates/openwave-runtime/src/setup.rs
+msgid "Administrator authorization was not granted; USB permissions are unchanged"
+msgstr ""
+
+#: crates/openwave-runtime/src/setup.rs
+msgid "Installing the USB rule failed: {error}"
+msgstr ""
+
 #: crates/openwave-runtime/src/uninstall.rs
 msgid "Installation: {method}\nLocation: {location}\n"
 msgstr ""
