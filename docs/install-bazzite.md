@@ -52,6 +52,7 @@ The development headers can stay out of the host image: build in a container wit
 cp .env.example .env.local      # set OPENWAVE_DISTROBOX, optionally OPENWAVE_PREFIX
 scripts/atomic-dev.sh build     # cargo build in the container
 scripts/atomic-dev.sh install   # make install on the host
+scripts/atomic-dev.sh update    # switch to main, pull, then install
 scripts/atomic-dev.sh test      # cargo test in the container
 ```
 
