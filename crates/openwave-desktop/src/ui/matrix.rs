@@ -1195,6 +1195,99 @@ mod tests {
 
     #[test]
     #[ignore = "requires the isolated installed GTK test runner"]
+    fn effects_mix_menu_and_output_choice_submit_their_commands() {
+        crate::ui::test_support::init_gtk();
+        let rig = Rig::new(serde_json::json!({}), vec![]);
+        let sent = Rc::new(RefCell::new(Vec::<AppCommand>::new()));
+        let log = sent.clone();
+        let view = MatrixView::new(
+            icons(),
+            Rc::new(move |command| log.borrow_mut().push(command)),
+        );
+        let window = adw::Window::new();
+        window.set_content(Some(&view.widget));
+        window.present();
+        let mut snapshot = (*rig.snapshot()).clone();
+        let mut desired = (*snapshot.desired).clone();
+        let mic: Source = serde_json::from_value(serde_json::json!({
+            "id": "mic", "kind": "device", "name": "Wave XLR", "icon_name": "audio-input-microphone-symbolic",
+            "match_app_names": [], "node_name": "alsa_input.wave", "level": 1.0, "muted": false,
+            "protected": false, "group": ""
+        }))
+        .unwrap();
+        desired.sources.insert(mic.id.clone(), mic.clone());
+        snapshot.desired = Arc::new(desired);
+        view.render(Arc::new(snapshot));
+        let settle = || while glib::MainContext::default().iteration(false) {};
+        let take = || std::mem::take(&mut *sent.borrow_mut());
+        settle();
+        take();
+
+        // A device strip carries effects and calibration.
+        let popover = view.state.rows.borrow()[&mic.id]
+            .fx
+            .as_ref()
+            .expect("device effects")
+            .popover
+            .clone();
+        descendants::<gtk::Switch>(&popover)
+            .last()
+            .unwrap()
+            .set_active(true);
+        // Which control is covered by the effects panel's own test; the strip
+        // forwards any change for its source, debounced.
+        assert!(matches!(
+            take().as_slice(),
+            [AppCommand::SetFx { source, settings, timing: EditTiming::Debounced }]
+                if *source == mic.id && *settings != openwave_core::effects::FxSettings::default()
+        ));
+        descendants::<gtk::Button>(&popover)
+            .into_iter()
+            .find(|button| button.label().as_deref() == Some(tr("Auto-calibrate microphone")))
+            .unwrap()
+            .emit_clicked();
+        settle();
+        assert!(matches!(
+            take().as_slice(),
+            [AppCommand::StartCalibration { source }] if *source == mic.id
+        ));
+
+        // The mix menu reorders mixes, but not past either end.
+        let personal = MixId::new("personal").unwrap();
+        let menu = view.state.headers.borrow()[&personal]
+            .menu
+            .popover()
+            .unwrap();
+        let entry = |label: &str| {
+            descendants::<gtk::Button>(&menu)
+                .into_iter()
+                .find(|button| button.label().as_deref() == Some(label))
+                .unwrap()
+        };
+        entry(tr("Move left")).emit_clicked();
+        settle();
+        assert!(take().is_empty(), "the first mix cannot move left");
+        entry(tr("Move right")).emit_clicked();
+        settle();
+        assert!(matches!(
+            take().as_slice(),
+            [AppCommand::OrderMixes { order }] if order.get(1) == Some(&personal)
+        ));
+
+        // Choosing another output sends it; the current one sends nothing.
+        let list = view.state.headers.borrow()[&personal].output_list.clone();
+        list.select_row(list.row_at_index(1).as_ref());
+        assert!(matches!(
+            take().as_slice(),
+            [AppCommand::SetOutput { mix, choice }] if *mix == personal && choice == "none"
+        ));
+        list.select_row(list.row_at_index(0).as_ref());
+        assert!(take().is_empty(), "the current output is not resent");
+        window.destroy();
+    }
+
+    #[test]
+    #[ignore = "requires the isolated installed GTK test runner"]
     fn strips_and_masters_describe_devices_and_outputs() {
         crate::ui::test_support::init_gtk();
         let rig = Rig::new(serde_json::json!({}), vec![]);
