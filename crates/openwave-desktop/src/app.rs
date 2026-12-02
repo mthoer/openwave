@@ -1560,6 +1560,103 @@ mod tests {
 
     #[test]
     #[ignore = "requires the isolated installed GTK test runner"]
+    fn window_actions_tray_changes_and_foreign_removal_requests() {
+        let (rig, ui) = fixture();
+        ui.activate();
+        until(&rig, &ui, || ui.main_presented.get());
+        ui.activate();
+        assert!(ui.window.is_visible(), "a second activation presents again");
+
+        // Menu actions open settings and the scene dialog.
+        ui.split.set_show_sidebar(false);
+        WidgetExt::activate_action(&ui.window, "win.settings", None).unwrap();
+        assert!(ui.split.shows_sidebar());
+        let before = ui.window.visible_dialog();
+        WidgetExt::activate_action(&ui.window, "win.save-scene-as", None).unwrap();
+        while glib::MainContext::default().iteration(false) {}
+        let scene = ui.window.visible_dialog();
+        assert!(scene.is_some() && scene != before, "save-scene dialog");
+
+        // A tray host keeps the app alive; one requested hidden start hides it.
+        ui.host_changed(true);
+        assert!(ui.tray_hold.borrow().is_some());
+        assert!(ui.window.is_visible());
+        ui.start_hidden.set(true);
+        ui.host_changed(true);
+        assert!(!ui.window.is_visible(), "hidden start once a tray appears");
+        ui.host_changed(false);
+        assert!(ui.window.is_visible(), "without a tray the window returns");
+        assert!(ui.tray_hold.borrow().is_none());
+        ui.present_main_window(true);
+        assert!(ui.window.is_visible(), "no tray: never start hidden");
+
+        // Removal requests for another installation are refused.
+        ui.prepare_uninstall("/elsewhere".into());
+        let state = ui
+            .application
+            .action_state("prepare-uninstall")
+            .unwrap()
+            .get::<String>()
+            .unwrap();
+        assert_eq!(
+            state,
+            "error:Installation identity does not match this running OpenWave"
+        );
+
+        ui.window.destroy();
+    }
+
+    #[test]
+    #[ignore = "requires the isolated installed GTK test runner"]
+    fn an_open_removal_dialog_comes_first_then_closing_stops_openwave() {
+        let (rig, ui) = fixture();
+        ui.activate();
+        until(&rig, &ui, || ui.main_presented.get());
+
+        // An open removal dialog takes precedence over activation and closing.
+        ui.application.activate_action("uninstall", None);
+        let dialog = ui.uninstall.borrow().as_ref().unwrap().clone();
+        ui.show_uninstall();
+        ui.activate();
+        ui.window.close();
+        assert!(!ui.shutdown_requested.get(), "closing waits for the dialog");
+        assert!(dialog.window.is_visible());
+        dialog.window.close();
+        until(&rig, &ui, || dialog.is_closed());
+
+        // Without a tray, closing the window stops OpenWave.
+        ui.window.close();
+        assert!(ui.shutdown_requested.get());
+        assert_eq!(
+            ui.status.text(),
+            tr("Stopping OpenWave; waiting for owned device and audio workers…")
+        );
+        ui.show_uninstall();
+        assert!(
+            ui.uninstall.borrow().as_ref().unwrap().is_closed(),
+            "not while stopping"
+        );
+        until(&rig, &ui, || ui.stopped.get());
+        ui.activate();
+        ui.host_changed(true);
+        assert!(
+            ui.tray_hold.borrow().is_none(),
+            "a stopped app holds nothing"
+        );
+        until(&rig, &ui, || {
+            ui.inspection_workers
+                .borrow()
+                .iter()
+                .all(JoinHandle::is_finished)
+        });
+        for worker in ui.inspection_workers.borrow_mut().drain(..) {
+            worker.join().expect("read-only inspection worker");
+        }
+        ui.window.destroy();
+    }
+
+    #[test]
+    #[ignore = "requires the isolated installed GTK test runner"]
     fn reload_interface_replaces_views_without_commands() {
         let (rig, ui) = fixture();
         ui.activate();
