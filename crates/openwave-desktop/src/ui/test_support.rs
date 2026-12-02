@@ -103,7 +103,16 @@ impl Backend for FixtureBackend {
                     .sources
                     .values()
                     .all(|source| source.kind == SourceKind::App);
-                if !fixture_sources || !bindings.is_empty() || desired.mixes != default_mixes() {
+                // The default mixes stay as they are; only the mix dialog's
+                // own test mix may come and go.
+                let defaults = default_mixes();
+                let fixture_mixes = defaults
+                    .iter()
+                    .all(|(id, mix)| desired.mixes.get(id) == Some(mix))
+                    && desired.mixes.iter().all(|(id, mix)| {
+                        defaults.contains_key(id) || matches!(mix.name.as_str(), "Studio" | "Booth")
+                    });
+                if !fixture_sources || !bindings.is_empty() || !fixture_mixes {
                     return Err(self.forbidden("non-fixture routing"));
                 }
                 // Fixture sources have no streams or audio nodes to route.
@@ -359,7 +368,15 @@ impl Rig {
                     if changes.name.as_deref() == Some("Player")
                         && changes.match_app_names.as_ref().is_some_and(Vec::is_empty)
                         && changes.node_name.is_none()
-                        && changes.catch_all.is_none());
+                        && changes.catch_all.is_none())
+                // The mix and scene dialogs' own entries.
+                || matches!(&command, AppCommand::AddMix { mix } if mix.name == "Studio")
+                || matches!(&command, AppCommand::EditMix { changes, .. }
+                    if changes.name.as_deref() == Some("Booth")
+                        && changes.icon_name.is_some()
+                        && changes.description.is_none())
+                || matches!(&command, AppCommand::RemoveMix { .. })
+                || matches!(&command, AppCommand::SaveScene { name } if name == "Evening");
             if !permitted {
                 // Avoid unwinding through a GTK signal trampoline; fail on observation instead.
                 fixture_state(&state)

@@ -913,6 +913,131 @@ mod tests {
 
     #[test]
     #[ignore = "requires the isolated installed GTK test runner"]
+    fn mix_scene_and_removal_dialogs_submit_what_was_entered() {
+        crate::ui::test_support::init_gtk();
+        let rig = Rig::new(serde_json::json!({}), vec![]);
+        let window = adw::Window::new();
+        window.present();
+        let parent = window.upcast_ref::<gtk::Window>();
+        let mut shown = None;
+        let button = |dialog: &adw::Dialog, label: &str| {
+            descendants::<gtk::Button>(dialog)
+                .into_iter()
+                .find(|button| button.label().as_deref() == Some(label))
+                .unwrap()
+        };
+        let mix_named = |name: &str| {
+            rig.snapshot()
+                .desired
+                .mixes
+                .values()
+                .find(|mix| mix.name == name)
+                .cloned()
+        };
+
+        // A new mix needs a name; Enter saves it with the picked icon.
+        add_mix(parent, rig.snapshot(), icons(), rig.submitter());
+        let dialog = newest(&window, &mut shown, "Add Mix");
+        let save = button(&dialog, tr("Add Mix"));
+        assert!(!save.is_sensitive());
+        let name = descendants::<adw::EntryRow>(&dialog)
+            .into_iter()
+            .find(|row| row.title() == tr("Mix name"))
+            .unwrap();
+        name.set_text("Studio");
+        let flow = descendants::<gtk::FlowBox>(&dialog).remove(0);
+        flow.select_child(&flow.child_at_index(0).unwrap());
+        name.emit_by_name::<()>("entry-activated", &[]);
+        rig.finish_submissions();
+        let studio = mix_named("Studio").expect("added mix");
+        assert_eq!(studio.icon_name, MIX_ICONS[0].0);
+
+        // Renaming keeps the mix and its device; an unknown mix opens nothing.
+        edit_mix(parent, &studio.id, rig.snapshot(), icons(), rig.submitter());
+        let dialog = newest(&window, &mut shown, "Rename Mix");
+        let name = descendants::<adw::EntryRow>(&dialog).remove(0);
+        name.set_text("  ");
+        name.emit_by_name::<()>("entry-activated", &[]);
+        name.set_text("Booth");
+        button(&dialog, tr("Save")).emit_clicked();
+        rig.finish_submissions();
+        let booth = mix_named("Booth").expect("renamed mix");
+        assert_eq!(
+            (booth.id.clone(), booth.sink.clone()),
+            (studio.id.clone(), studio.sink.clone())
+        );
+        let missing = MixId::new("missing").unwrap();
+        let revision = rig.snapshot().revision;
+        edit_mix(parent, &missing, rig.snapshot(), icons(), rig.submitter());
+        remove_mix(parent, &missing, rig.snapshot(), rig.submitter());
+        rig.finish_submissions();
+        assert_eq!(
+            rig.snapshot().revision,
+            revision,
+            "an unknown mix submits nothing"
+        );
+
+        // Deleting asks first; only a confirmation removes the mix.
+        remove_mix(parent, &booth.id, rig.snapshot(), rig.submitter());
+        let confirm = newest(&window, &mut shown, "Delete mix?")
+            .downcast::<adw::AlertDialog>()
+            .unwrap();
+        assert_eq!(confirm.heading().as_deref(), Some(tr("Delete mix?")));
+        confirm.emit_by_name::<()>("response", &[&"cancel"]);
+        rig.finish_submissions();
+        assert!(mix_named("Booth").is_some());
+        confirm.emit_by_name::<()>("response", &[&"confirm"]);
+        rig.finish_submissions();
+        assert!(mix_named("Booth").is_none());
+
+        // A scene is saved only with a name.
+        save_scene(parent, rig.submitter());
+        let scene = newest(&window, &mut shown, "Save Scene As")
+            .downcast::<adw::AlertDialog>()
+            .unwrap();
+        assert!(!scene.is_response_enabled("save"));
+        let entry = scene
+            .extra_child()
+            .unwrap()
+            .downcast::<adw::EntryRow>()
+            .unwrap();
+        entry.set_text("Evening");
+        assert!(scene.is_response_enabled("save"));
+        scene.emit_by_name::<()>("response", &[&"save"]);
+        rig.finish_submissions();
+        assert!(
+            rig.snapshot()
+                .desired
+                .scenes
+                .values()
+                .any(|scene| scene.name == "Evening")
+        );
+
+        // Removing an application source explains that the app is unaffected.
+        let app: Source = serde_json::from_value(serde_json::json!({
+            "id": "player", "kind": "app", "name": "Player", "icon_name": "applications-multimedia-symbolic",
+            "match_app_names": ["player"], "node_name": "", "level": 1.0, "muted": false,
+            "protected": false, "group": ""
+        }))
+        .unwrap();
+        let snapshot = Arc::new(with_sources(&rig.snapshot(), &[app.clone()]));
+        remove_source(
+            parent,
+            &SourceId::new("missing").unwrap(),
+            snapshot.clone(),
+            rig.submitter(),
+        );
+        remove_source(parent, &app.id, snapshot, rig.submitter());
+        assert!(
+            alert(&window, &mut shown)
+                .1
+                .contains(tr("The bound application itself is not affected."))
+        );
+        window.destroy();
+    }
+
+    #[test]
+    #[ignore = "requires the isolated installed GTK test runner"]
     fn manual_pending_binding_creates_named_application() {
         crate::ui::test_support::init_gtk();
         let rig = Rig::new(serde_json::json!({}), vec![]);
