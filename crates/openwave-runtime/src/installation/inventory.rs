@@ -1095,6 +1095,136 @@ fn remove_inventory_checked(
 }
 
 #[cfg(test)]
+mod legacy_tests {
+    use super::*;
+
+    fn message(result: Result<impl std::fmt::Debug>) -> String {
+        result.unwrap_err().message
+    }
+
+    #[test]
+    fn legacy_wrappers_name_a_safe_interpreter_and_module() {
+        let prefix = Path::new("/opt/ow");
+        let plain = |interpreter: &str| {
+            wrapper_module(
+                prefix,
+                &format!("#!/bin/sh\nexec {interpreter} -m wavexlr \"$@\""),
+            )
+        };
+        assert_eq!(plain("python3").unwrap(), None);
+        assert_eq!(plain("/usr/bin/python3.13").unwrap(), None);
+        assert!(message(plain("python3;id")).starts_with("Unrecognized legacy launcher."));
+        assert!(plain("perl").is_err());
+
+        let located = |interpreter: &str, site: &str| {
+            wrapper_module(
+                prefix,
+                &format!(
+                    "#!/bin/sh\nprefix=$(CDPATH= cd -- \"$(dirname -- \"$0\")/..\" && pwd)\n{site}\nexec \"{interpreter}\" -m wavexlr \"$@\""
+                ),
+            )
+        };
+        let path =
+            |site: &str| format!("export PYTHONPATH=\"{site}${{PYTHONPATH:+:$PYTHONPATH}}\"");
+        assert_eq!(
+            located("python3", &path("$prefix/lib/site-packages")).unwrap(),
+            Some(prefix.join("lib/site-packages/wavexlr"))
+        );
+        assert_eq!(
+            located("python3", &path("/srv/site")).unwrap(),
+            Some(PathBuf::from("/srv/site/wavexlr"))
+        );
+        assert_eq!(
+            message(located("python3$x", &path("/srv/site"))),
+            "Unrecognized legacy interpreter wrapper"
+        );
+        assert_eq!(
+            message(located("python3", "PYTHONPATH=/srv")),
+            "Unrecognized legacy PYTHONPATH wrapper"
+        );
+        for unsafe_site in ["$prefix/", "$prefix/a//b", "$prefix/../etc", "$prefix/a$b"] {
+            assert_eq!(
+                message(located("python3", &path(unsafe_site))),
+                "Unsafe legacy relative module path",
+                "{unsafe_site}"
+            );
+        }
+        assert_eq!(
+            message(located("python3", &path("lib/site"))),
+            "Unrecognized legacy module path"
+        );
+    }
+
+    fn put(path: &Path, bytes: &[u8]) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn legacy_prefixes_need_one_coherent_module_and_their_witnesses() {
+        // Validation refuses world-writable ancestors such as /tmp.
+        let build = std::env::current_exe().unwrap();
+        let root = tempfile::tempdir_in(build.parent().unwrap()).unwrap();
+        let prefix = root.path().join("legacy");
+        let module = prefix.join("lib/python3.13/site-packages/wavexlr");
+        let plain = b"#!/bin/sh\nexec python3 -m wavexlr \"$@\"\n";
+        put(&prefix.join("bin/openwave"), plain);
+        put(&module.join("__init__.py"), b"# inert");
+        put(&module.join("__main__.py"), b"# inert");
+        let inspect = |explicit: Option<&Path>| inspect_legacy(&prefix, explicit);
+
+        assert!(message(inspect(None)).starts_with("Legacy module identity is ambiguous."));
+        assert_eq!(
+            message(inspect(Some(&module))),
+            "Legacy desktop/data witnesses are missing"
+        );
+        put(
+            &prefix.join("share/applications/openwave.desktop"),
+            b"[Desktop Entry]\nType=Application\nExec=openwave\n",
+        );
+        fs::create_dir_all(prefix.join("share/openwave")).unwrap();
+        let found = inspect(Some(&module)).unwrap();
+        let snapshot = found.snapshot.unwrap();
+        assert_eq!(snapshot.format, InstallationFormat::PythonLegacy);
+        assert!(snapshot.files.contains(&module.join("__main__.py")));
+
+        put(&module.join("install-location.json"), b"{}");
+        assert_eq!(
+            message(inspect(Some(&module))),
+            "Legacy locator exists without its required receipt"
+        );
+        fs::remove_file(module.join("install-location.json")).unwrap();
+
+        // An absolute interpreter must live in the installation it runs.
+        put(
+            &prefix.join("bin/openwave"),
+            b"#!/bin/sh\nexec /usr/bin/python3 -m wavexlr \"$@\"\n",
+        );
+        assert!(
+            message(inspect(Some(&module)))
+                .starts_with("External interpreter ownership is not established.")
+        );
+        // A wrapper naming one module cannot be paired with another.
+        put(
+            &prefix.join("bin/openwave"),
+            format!(
+                "#!/bin/sh\nprefix=$(CDPATH= cd -- \"$(dirname -- \"$0\")/..\" && pwd)\nexport PYTHONPATH=\"$prefix/lib/other${{PYTHONPATH:+:$PYTHONPATH}}\"\nexec \"python3\" -m wavexlr \"$@\"\n"
+            )
+            .as_bytes(),
+        );
+        assert_eq!(
+            message(inspect(Some(&module))),
+            "Legacy wrapper and explicit module disagree"
+        );
+        put(&prefix.join("bin/openwave"), b"#!/bin/sh\n\xff\n");
+        assert_eq!(
+            message(inspect(Some(&module))),
+            "Legacy launcher is not UTF-8"
+        );
+    }
+}
+
+#[cfg(test)]
 mod cancellation_tests {
     use super::*;
 
