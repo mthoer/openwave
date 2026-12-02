@@ -874,6 +874,220 @@ pub fn migrate_launchers_cli(
 }
 
 #[cfg(test)]
+mod entry_tests {
+    use super::*;
+    use std::{os::unix::fs::symlink, sync::Arc};
+
+    struct Lookup(Option<PathBuf>);
+    impl service::HostCommands for Lookup {
+        fn available(&self, _: &str) -> bool {
+            false
+        }
+        fn run(
+            &self,
+            _: &str,
+            _: &[String],
+            _: std::time::Duration,
+        ) -> Result<std::process::Output> {
+            unreachable!("desktop entries never run commands")
+        }
+        fn package_owner(&self, _: &[PathBuf]) -> Result<Option<InstallMethod>> {
+            Ok(None)
+        }
+        fn find_program(&self, _: &str) -> Option<PathBuf> {
+            self.0.clone()
+        }
+    }
+    fn host(root: &Path, openwave: Option<PathBuf>) -> HostContext {
+        HostContext {
+            home: root.join("home"),
+            config_home: root.join("config"),
+            data_home: root.join("data"),
+            udev_directory: root.join("udev"),
+            runit_link: root.join("runit/link"),
+            runit_definition: root.join("runit/definition"),
+            username: "fixture".into(),
+            uid: 1000,
+            durable_bins: vec![],
+            sandboxed: false,
+            commands: Arc::new(Lookup(openwave)),
+        }
+    }
+    fn paths(executable: PathBuf) -> RuntimePaths {
+        RuntimePaths {
+            maintenance: executable.with_file_name("openwave-maintenance"),
+            data: executable.with_file_name("data"),
+            identity: executable.with_file_name("data"),
+            executable,
+            prefix: None,
+            source: None,
+        }
+    }
+
+    #[test]
+    fn exec_arguments_round_trip_through_both_escape_layers() {
+        let tricky = "/opt/open wave/$HOME`id`\"q\"\\100%";
+        let encoded = exec_arg(tricky).unwrap();
+        assert_eq!(decode_exec(&encoded).unwrap(), [tricky]);
+        assert!(exec_arg("line\nbreak").is_err());
+
+        // Entry escapes come first, then word splitting removes the remaining backslash.
+        assert_eq!(decode_exec(r"a\sb\\c 100%%").unwrap(), ["a", "bc", "100%"]);
+        assert_eq!(decode_exec("\"x\\ty\\n\\r\"").unwrap(), ["x\ty\n\r"]);
+        assert_eq!(
+            decode_exec(r"a\q").unwrap_err().message,
+            "Invalid Desktop Entry escape"
+        );
+        let field = decode_exec("openwave %U").unwrap_err();
+        assert_eq!(
+            (field.code, field.message.as_str()),
+            (ErrorCode::Identity, "Unexpected Desktop Entry field code")
+        );
+    }
+
+    #[test]
+    fn entries_need_one_well_formed_desktop_entry_section() {
+        let error = |text: &str| values(text).unwrap_err().message;
+        assert_eq!(error("[Other]\nA=b\n"), "Missing Desktop Entry section");
+        assert_eq!(
+            error("[Desktop Entry]\nA=b\n[Desktop Entry]\n"),
+            "Duplicate Desktop Entry section"
+        );
+        assert_eq!(
+            error("[Desktop Entry]\nno separator\n"),
+            "Malformed desktop entry"
+        );
+        assert_eq!(
+            error("[Desktop Entry]\nA=b\nA=c\n"),
+            "Duplicate desktop entry key"
+        );
+        let entry = values("# c\n[Desktop Entry]\nA=b\n[Desktop Action x]\nA=other\n").unwrap();
+        assert_eq!(entry.get("A").map(String::as_str), Some("b"));
+
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("openwave.desktop");
+        let state = |text: &str| {
+            fs::write(&file, text).unwrap();
+            autostart_state_at(&file).unwrap()
+        };
+        assert_eq!(autostart_state_at(&file).unwrap(), (false, false));
+        assert_eq!(
+            state("[Desktop Entry]\nExec=openwave --hide\n"),
+            (true, true)
+        );
+        assert_eq!(
+            state("[Desktop Entry]\nHidden=true\nExec=openwave\n"),
+            (false, false)
+        );
+        assert_eq!(
+            state("[Desktop Entry]\nX-GNOME-Autostart-enabled=false\nExec=openwave\n"),
+            (false, false)
+        );
+    }
+
+    #[test]
+    fn only_entries_launching_this_executable_are_owned() {
+        let root = tempfile::tempdir().unwrap();
+        let executable = root.path().join("bin/openwave");
+        fs::create_dir_all(executable.parent().unwrap()).unwrap();
+        fs::write(&executable, b"fixture").unwrap();
+        let alias = root.path().join("alias");
+        symlink(&executable, &alias).unwrap();
+        let paths = paths(executable.clone());
+        let entry = |exec: &str| format!("[Desktop Entry]\nType=Application\nExec={exec}\n");
+        let owns = |text: &str, lookup: Option<PathBuf>| {
+            owned(text, &paths, &host(root.path(), lookup)).unwrap()
+        };
+        let exact = exec_arg(executable.to_str().unwrap()).unwrap();
+        assert!(owns(&entry(&exact), None));
+        assert!(owns(&entry(&format!("{exact} --hide")), None));
+        assert!(owns(&entry(alias.to_str().unwrap()), None), "a link to it");
+        assert!(
+            owns(&entry("openwave"), Some(alias.clone())),
+            "found on PATH"
+        );
+        assert!(!owns(&entry("openwave"), None), "not on PATH");
+        assert!(!owns("[Desktop Entry]\nType=Link\nExec=openwave\n", None));
+        assert!(
+            !owns("[Desktop Entry]\nType=Application\n", None),
+            "no command"
+        );
+        assert!(!owns(&entry(&format!("{exact} --hide extra")), None));
+        assert!(!owns(&entry(&format!("{exact} --show")), None));
+        assert!(!owns(&entry("bin/openwave"), None), "relative");
+        assert!(!owns(&entry("/usr/bin/true"), None), "another program");
+        assert!(!launcher_targets(&root.path().join("missing"), &executable));
+    }
+
+    #[test]
+    fn nix_wrappers_must_exec_exactly_the_wrapped_executable() {
+        let expected = Path::new("/nix/store/abc-openwave/bin/.openwave-wrapped");
+        let script = |target: &str| {
+            format!(
+                "#! /nix/store/x-bash/bin/bash -e\nexport A=b\nexec -a \"$0\" \"{target}\"  \"$@\" \n\n"
+            )
+        };
+        assert!(nix_wrapper_targets(
+            script(expected.to_str().unwrap()).as_bytes(),
+            expected
+        ));
+        assert!(!nix_wrapper_targets(
+            script("/nix/store/other").as_bytes(),
+            expected
+        ));
+        assert!(!nix_wrapper_targets(b"", expected));
+        assert!(!nix_wrapper_targets(b"\xff\xfe not text", expected));
+
+        let binary = |commands: &[&str]| {
+            let mut bytes = b"\x7fELF\x02\x01".to_vec();
+            for command in commands {
+                bytes.extend_from_slice(b"\0# ------\nmakeCWrapper ");
+                bytes.extend_from_slice(command.as_bytes());
+                bytes
+                    .extend_from_slice(b"\n# (Use `nix-shell -p makeBinaryWrapper` to run this)\0");
+            }
+            bytes
+        };
+        let wrapped = expected.to_str().unwrap();
+        let good = format!(
+            "'{wrapped}' \\\n    --inherit-argv0 \\\n    --set LANG C --prefix PATH : /nix/store/y"
+        );
+        assert!(nix_wrapper_targets(&binary(&[&good]), expected));
+        assert!(
+            !nix_wrapper_targets(&binary(&[]), expected),
+            "no wrapper command"
+        );
+        assert!(
+            !nix_wrapper_targets(&binary(&[&good, &good]), expected),
+            "ambiguous"
+        );
+        assert!(!nix_wrapper_targets(
+            &binary(&["'/nix/store/other'"]),
+            expected
+        ));
+        assert!(!nix_wrapper_targets(
+            &binary(&[&format!("'{wrapped}' --run id")]),
+            expected
+        ));
+        assert!(!nix_wrapper_targets(
+            &binary(&[&format!("'{wrapped}' --set LANG")]),
+            expected
+        ));
+        assert!(!nix_wrapper_targets(
+            &binary(&[&format!("'{wrapped}' 'unclosed")]),
+            expected
+        ));
+        let mut untrailed = b"\x7fELF\0\nmakeCWrapper '".to_vec();
+        untrailed.extend_from_slice(wrapped.as_bytes());
+        untrailed.extend_from_slice(b"'\0");
+        assert!(
+            !nix_wrapper_targets(&untrailed, expected),
+            "no build trailer"
+        );
+    }
+}
+
+#[cfg(test)]
 mod migration_tests {
     use super::*;
 
