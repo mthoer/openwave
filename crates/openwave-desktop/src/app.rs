@@ -1487,6 +1487,76 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires the isolated installed GTK test runner"]
+    fn setup_and_calibration_answers_reach_the_runtime_or_report_refusal() {
+        let (rig, ui) = fixture();
+        ui.activate();
+        until(&rig, &ui, || ui.main_presented.get());
+        // A stopped runtime refuses every answer, so each one must be reported.
+        rig.handle().submit(AppCommand::Shutdown).unwrap();
+        rig.handle().wait_stopped().unwrap();
+        let mut shown = None;
+        let refused = tr("Operation was not accepted");
+
+        for (phase, response) in [
+            (SetupPhase::Required, "setup"),
+            (SetupPhase::Replug("ok".into()), "continue"),
+        ] {
+            ui.render_setup(&phase);
+            let dialog = ui.setup_dialog.borrow().clone().unwrap();
+            dialog.emit_by_name::<()>("response", &[&response]);
+            assert_eq!(alert(&ui, &mut shown).0, refused, "{phase:?}");
+            *ui.setup_phase.borrow_mut() = None;
+        }
+        // An answer to a replaced dialog is ignored.
+        ui.render_setup(&SetupPhase::Required);
+        let old = ui.setup_dialog.borrow().clone().unwrap();
+        *ui.setup_phase.borrow_mut() = None;
+        ui.render_setup(&SetupPhase::Failed("again".into()));
+        while glib::MainContext::default().iteration(false) {}
+        let before = ui.window.visible_dialog();
+        old.emit_by_name::<()>("response", &[&"setup"]);
+        while glib::MainContext::default().iteration(false) {}
+        assert_eq!(ui.window.visible_dialog(), before, "stale answer ignored");
+        shown = before;
+        ui.render_setup(&SetupPhase::Ready);
+
+        let token = CalibrationToken {
+            session: 1,
+            source: SourceId::new("mic").unwrap(),
+            node_name: "alsa_input.mic".into(),
+            identity: NodeIdentity {
+                server_cookie: 1,
+                object_serial: "5".into(),
+            },
+            channels: 1,
+        };
+        for (phase, response) in [
+            (CalibrationPhase::NoiseReady, "record"),
+            (CalibrationPhase::SpeechReady, "record"),
+            (
+                CalibrationPhase::Review {
+                    proposal: FxSettings::default(),
+                    summary: "quiet".into(),
+                },
+                "apply",
+            ),
+            (CalibrationPhase::NoiseReady, "cancel"),
+        ] {
+            ui.render_calibration(None);
+            ui.render_calibration(Some(&CalibrationSnapshot {
+                token: token.clone(),
+                phase,
+            }));
+            let dialog = ui.calibration_dialog.borrow().clone().unwrap();
+            dialog.emit_by_name::<()>("response", &[&response]);
+            assert_eq!(alert(&ui, &mut shown).0, refused, "{response}");
+        }
+        ui.render_calibration(None);
+        ui.window.destroy();
+    }
+
+    #[test]
     fn outdated_usb_rule_is_not_presented_as_first_time_setup() {
         let (heading, body) = setup_text(&SetupPhase::UsbUpdate).unwrap();
         assert_eq!(heading, tr("Update USB Permissions"));
