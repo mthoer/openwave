@@ -1186,3 +1186,184 @@ fn a_user_installation_asks_an_administrator_to_publish_only_the_rule() {
     );
     assert!(pkexec(&bare).is_empty());
 }
+
+#[test]
+fn systemd_observation_refuses_what_it_cannot_prove() {
+    let f = Fixture::new("systemctl");
+    let status = |f: &Fixture| service::status_with(&f.paths, &f.host).unwrap_err().message;
+    // A unit file systemd does not know about has no proven identity.
+    fs::create_dir_all(f.unit().parent().unwrap()).unwrap();
+    fs::write(f.unit(), "").unwrap();
+    assert!(status(&f).starts_with("A local service exists"));
+    f.installed(false);
+    let edit = |from: &str, to: &str| {
+        let mut show = fixture_lock(&f.commands.show).unwrap();
+        *show = show.replace(from, to);
+    };
+    edit("LoadState=loaded", "LoadState=masked");
+    assert_eq!(status(&f), "Service cannot be inspected: masked");
+    f.installed(false);
+    edit(
+        &format!("FragmentPath={}", f.unit().display()),
+        "FragmentPath=",
+    );
+    assert_eq!(status(&f), "Missing service fragment identity");
+    f.installed(false);
+    let text = fs::read_to_string(f.unit()).unwrap();
+    fs::write(
+        f.unit(),
+        text.replace("[Service]\n", "[Service]\nExecStartPre=/bin/true\n"),
+    )
+    .unwrap();
+    assert_eq!(
+        status(&f),
+        "Service has additional unproven executable directives"
+    );
+    let without: String = text
+        .lines()
+        .filter(|line| !line.starts_with("ExecStart="))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    fs::write(f.unit(), without).unwrap();
+    assert_eq!(status(&f), "Service fragment lacks ExecStart");
+    assert!(f.no_mutating_commands());
+}
+#[test]
+fn systemd_install_skips_current_units_and_respects_managed_ones() {
+    let f = Fixture::new("systemctl");
+    f.installed(false);
+    service::install_with(&f.paths, &f.host).unwrap();
+    assert!(
+        f.no_mutating_commands(),
+        "a current running unit is left alone"
+    );
+
+    // A package-managed unit is only accepted while it runs.
+    *fixture_lock(&f.commands.owner).unwrap() = Some(InstallMethod::Rpm);
+    service::install_with(&f.paths, &f.host).unwrap();
+    {
+        let mut show = fixture_lock(&f.commands.show).unwrap();
+        *show = show.replace("ActiveState=active", "ActiveState=inactive");
+    }
+    assert_eq!(
+        service::install_with(&f.paths, &f.host)
+            .unwrap_err()
+            .message,
+        "Service is managed externally; start/repair it through its manager"
+    );
+    // Removing a managed unit stops it but keeps the file.
+    service::remove_owned_with(&f.paths, &f.host).unwrap();
+    assert!(f.unit().is_file());
+
+    // A missing unit is not published over a package's path.
+    fs::remove_file(f.unit()).unwrap();
+    f.missing();
+    assert_eq!(
+        service::install_with(&f.paths, &f.host)
+            .unwrap_err()
+            .message,
+        "Package-owned service must not be overwritten"
+    );
+    *fixture_lock(&f.commands.owner).unwrap() = None;
+
+    // After daemon-reload, systemd must load exactly the published unit.
+    let vendor = f.host.home.join("vendor/openwave.service");
+    fs::create_dir_all(vendor.parent().unwrap()).unwrap();
+    fs::write(&vendor, service::render_unit(&f.paths, &f.host).unwrap()).unwrap();
+    f.observe(
+        &vendor,
+        &f.paths.prefix.as_ref().unwrap().join("bin/openwave-daemon"),
+        &format!("!{}", f.host.home.display()),
+    );
+    *fixture_lock(&f.commands.reload_show).unwrap() =
+        fixture_lock(&f.commands.show).unwrap().clone();
+    f.missing();
+    assert_eq!(
+        service::install_with(&f.paths, &f.host)
+            .unwrap_err()
+            .message,
+        "Loaded capture service differs from the published owned definition"
+    );
+}
+#[test]
+fn a_unit_reported_through_a_linked_home_is_still_removed() {
+    // Fedora Atomic: systemd reports /home/user/... while HOME resolves to /var/home/user.
+    let f = Fixture::new("systemctl");
+    f.installed(false);
+    let root = f.host.home.parent().unwrap();
+    let alias = root.with_extension("alias");
+    symlink(root, &alias).unwrap();
+    let reported = alias.join(f.unit().strip_prefix(root).unwrap());
+    f.observe(
+        &reported,
+        &f.paths.prefix.as_ref().unwrap().join("bin/openwave-daemon"),
+        &format!("!{}", f.host.home.display()),
+    );
+    *fixture_lock(&f.commands.reload_show).unwrap() = "LoadState=not-found\nActiveState=inactive\nUnitFileState=\nFragmentPath=\nWorkingDirectory=\n".into();
+    let removed = service::remove_owned_with(&f.paths, &f.host);
+    fs::remove_file(&alias).unwrap();
+    removed.unwrap();
+    assert!(!f.unit().exists());
+}
+#[test]
+fn runit_reports_and_refuses_what_it_cannot_prove() {
+    let mut f = Fixture::new("sv");
+    assert_eq!(
+        service::status_with(&f.paths, &f.host).unwrap().message,
+        tr(
+            "Administrator must configure wavexlr-audio; OpenWave does not install privileged runit services"
+        )
+    );
+    fs::create_dir_all(&f.host.runit_definition).unwrap();
+    let foreign = f.host.runit_definition.with_file_name("other");
+    fs::create_dir_all(&foreign).unwrap();
+    symlink(&foreign, &f.host.runit_link).unwrap();
+    assert_eq!(
+        service::status_with(&f.paths, &f.host).unwrap_err().message,
+        "Foreign runit service target; preserved"
+    );
+    fs::remove_file(&f.host.runit_link).unwrap();
+    symlink(&f.host.runit_definition, &f.host.runit_link).unwrap();
+    let daemon = f.paths.prefix.as_ref().unwrap().join("bin/openwave-daemon");
+    fs::write(
+        f.host.runit_definition.join("run"),
+        format!("exec chpst -u fixture {}\n", daemon.display()),
+    )
+    .unwrap();
+    *fixture_lock(&f.commands.runit_status).unwrap() = "warning: unknown\n".into();
+    assert_eq!(
+        service::status_with(&f.paths, &f.host).unwrap_err().message,
+        "Unknown runit status"
+    );
+    *fixture_lock(&f.commands.runit_status).unwrap() = "down: fixture: 3s\n".into();
+    assert!(!service::status_with(&f.paths, &f.host).unwrap().running);
+    service::stop_owned_with(&f.paths, &f.host).unwrap();
+    assert!(
+        fixture_lock(&f.commands.calls)
+            .unwrap()
+            .iter()
+            .any(|(program, args)| program == "sv" && args.iter().any(|a| a == "down"))
+    );
+    // A packaged activation is stopped but never removed.
+    *fixture_lock(&f.commands.owner).unwrap() = Some(InstallMethod::Deb);
+    service::remove_owned_with(&f.paths, &f.host).unwrap();
+    assert!(fs::symlink_metadata(&f.host.runit_link).is_ok());
+    *fixture_lock(&f.commands.owner).unwrap() = None;
+    // Only the inspected symlink is removed, never a definition in its place.
+    f.host.runit_link = f.host.runit_definition.clone();
+    assert_eq!(
+        service::remove_owned_with(&f.paths, &f.host)
+            .unwrap_err()
+            .message,
+        "Runit activation is not the inspected symlink"
+    );
+    assert!(f.host.runit_definition.join("run").is_file());
+
+    let none = Fixture::new("none");
+    assert_eq!(
+        service::stop_owned_with(&none.paths, &none.host)
+            .unwrap_err()
+            .code,
+        ErrorCode::Unsupported
+    );
+}

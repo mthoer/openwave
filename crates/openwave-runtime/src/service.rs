@@ -710,15 +710,18 @@ pub fn remove_owned_with(paths: &RuntimePaths, host: &HostContext) -> Result<()>
                 &["--user", "disable", SYSTEMD_UNIT],
                 Duration::from_secs(30),
             )?;
-            if paths::has_symlink_ancestor(&v.fragment)?
-                || read_optional(&v.fragment)?.as_deref() != Some(&v.text)
+            // An owned unit is the local file; systemd may report it through
+            // links above the home directory, so recheck the local path.
+            let local = host.config_home.join("systemd/user").join(SYSTEMD_UNIT);
+            if paths::has_symlink_ancestor(&local)?
+                || read_optional(&local)?.as_deref() != Some(&v.text)
             {
                 return Err(OperationError::new(
                     ErrorCode::Identity,
                     "Service fragment changed during removal",
                 ));
             }
-            fs::remove_file(&v.fragment)?;
+            fs::remove_file(&local)?;
             host.command(
                 "systemctl",
                 &["--user", "daemon-reload"],
@@ -787,5 +790,49 @@ mod location_tests {
         fs::create_dir(&elsewhere).unwrap();
         fs::write(elsewhere.join(SYSTEMD_UNIT), "[Service]\n").unwrap();
         assert!(!same_location(&elsewhere.join(SYSTEMD_UNIT), &local));
+    }
+
+    #[test]
+    fn service_text_parsers_refuse_ambiguous_input() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(
+            read_optional(root.path()).is_err(),
+            "a directory is not a file"
+        );
+        let big = root.path().join("big");
+        fs::write(&big, vec![b'x'; 4 * 1024 * 1024 + 1]).unwrap();
+        assert_eq!(
+            read_optional(&big).unwrap_err().message,
+            "Integration file exceeds 4 MiB"
+        );
+
+        let error = |text: &str| ini_section(text, "Service").unwrap_err().message;
+        assert_eq!(error("[Service]\nnothing\n"), "Malformed service directive");
+        assert_eq!(
+            error("[Service]\nA=1\nA=2\n"),
+            "Ambiguous duplicate service directive"
+        );
+        assert_eq!(
+            parse_show("no separator").unwrap_err().message,
+            "Malformed systemd observation"
+        );
+        assert_eq!(
+            parse_show("A=1\nA=2").unwrap_err().message,
+            "Duplicate systemd observation"
+        );
+
+        let args = |value: &str| effective_args(value).unwrap_err().message;
+        assert_eq!(args("path=/x"), "Unknown systemd ExecStart encoding");
+        assert_eq!(args("{ a } { b }"), "Multiple effective service commands");
+        assert_eq!(args("{ argv[]=/x }"), "Missing effective executable");
+        assert_eq!(args("{ path=/x }"), "Missing effective argv");
+        assert_eq!(
+            args("{ path=/x ; argv[]=/y }"),
+            "Effective executable differs from argv"
+        );
+        assert_eq!(
+            effective_args("{ path=/x ; argv[]=/x --hide }").unwrap(),
+            ["/x", "--hide"]
+        );
     }
 }
