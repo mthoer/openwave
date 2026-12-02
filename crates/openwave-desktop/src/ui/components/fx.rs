@@ -241,3 +241,63 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod control_tests {
+    use super::*;
+    use crate::ui::test_support::{descendants, init_gtk};
+
+    #[test]
+    #[ignore = "requires the isolated installed GTK test runner"]
+    fn every_effect_control_reports_its_setting_and_rendering_is_silent() {
+        init_gtk();
+        let seen = Rc::new(RefCell::new(Vec::<FxSettings>::new()));
+        let calibrated = Rc::new(Cell::new(0));
+        let (log, count) = (seen.clone(), calibrated.clone());
+        let fx = FxControls::new(
+            move |settings| log.borrow_mut().push(settings),
+            move || count.set(count.get() + 1),
+        );
+        let last = || seen.borrow().last().cloned().expect("a reported setting");
+
+        for (index, lowcut) in [(1, 80), (2, 120), (0, 0)] {
+            fx.lowcut.set_selected(index);
+            assert_eq!(last().lowcut, lowcut);
+        }
+        fx.gate.set_active(true);
+        assert!(last().gate);
+        fx.comp.set_active(true);
+        assert!(last().comp);
+        fx.mono.set_active(true);
+        assert!(last().mono);
+        for (index, value) in [-40.0, -12.0, 4.0, 3.0, -2.0, 5.0].into_iter().enumerate() {
+            fx.scales[index].set_value(value);
+            let settings = last();
+            let reported = [
+                settings.gate_thresh,
+                settings.comp_thresh,
+                settings.comp_ratio,
+                settings.eq_low,
+                settings.eq_mid,
+                settings.eq_high,
+            ][index];
+            assert_eq!(reported, value, "scale {index}");
+        }
+        fx.delay.set_value(40.0);
+        assert_eq!(last().delay_ms, 40.0);
+
+        // Rendering a state moves every control without reporting it back.
+        let reported = seen.borrow().len();
+        fx.render(FxSettings::default());
+        assert_eq!(seen.borrow().len(), reported);
+        assert!(!fx.mono.is_active() && !fx.scales[0].is_sensitive());
+
+        descendants::<gtk::Button>(&fx.popover)
+            .into_iter()
+            .find(|button| button.label().as_deref() == Some(tr("Auto-calibrate microphone")))
+            .unwrap()
+            .emit_clicked();
+        while glib::MainContext::default().iteration(false) {}
+        assert_eq!(calibrated.get(), 1);
+    }
+}
