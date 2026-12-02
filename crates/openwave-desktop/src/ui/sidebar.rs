@@ -682,6 +682,112 @@ mod tests {
 
     #[test]
     #[ignore = "requires the isolated installed GTK test runner"]
+    fn controls_send_their_commands_and_show_pending_intents() {
+        crate::ui::test_support::init_gtk();
+        let a = unit("A", 1, -24.0);
+        let rig = Rig::new(serde_json::json!({}), vec![a.clone()]);
+        let sent = Rc::new(RefCell::new(Vec::<AppCommand>::new()));
+        let log = sent.clone();
+        let sidebar = Sidebar::new(
+            icons(),
+            Rc::new(move |command| log.borrow_mut().push(command)),
+        );
+        let base = rig.snapshot();
+        sidebar.render(base.clone());
+        let take = || std::mem::take(&mut *sent.borrow_mut());
+
+        // Sliders send debounced device settings for the selected unit.
+        sidebar.gain.widget().set_value(1000.0);
+        assert!(matches!(
+            take().as_slice(),
+            [AppCommand::SetDeviceSetting {
+                unit,
+                setting: DeviceSetting::GainRaw(1000),
+                timing: EditTiming::Debounced,
+            }] if *unit == a.id
+        ));
+        sidebar.monitor.widget().set_value(10.0);
+        let monitor = take();
+        assert_eq!(
+            monitor.is_empty(),
+            !a.id.profile.profile().has_monitor_mix(),
+            "only units with a monitor mix accept it"
+        );
+
+        // The lock is a preference; while locked, gain moves send nothing.
+        sidebar.gain_lock.set_active(true);
+        assert!(matches!(
+            take().as_slice(),
+            [AppCommand::SetGainLock { locked: true }]
+        ));
+        let mut locked = (*base).clone();
+        let mut preferences = (*locked.preferences).clone();
+        preferences.gain_locked = true;
+        locked.preferences = Arc::new(preferences);
+        sidebar.render(Arc::new(locked));
+        take();
+        sidebar.gain.widget().set_value(2000.0);
+        assert!(take().is_empty(), "a locked gain is not written");
+        sidebar.render(base.clone());
+        take();
+
+        // Login switches request the change but keep showing the observed state.
+        sidebar.autostart.set_active(true);
+        assert!(matches!(
+            take().as_slice(),
+            [AppCommand::SetAutostart {
+                enabled: true,
+                hidden: false
+            }]
+        ));
+        assert!(!sidebar.autostart.is_active(), "until the worker confirms");
+        // Starting hidden only applies while OpenWave starts at login.
+        sidebar.hidden_autostart.set_active(true);
+        assert!(take().is_empty(), "disabled without autostart");
+        let mut login = (*base).clone();
+        login.autostart = true;
+        sidebar.render(Arc::new(login));
+        take();
+        sidebar.hidden_autostart.set_active(true);
+        assert!(matches!(
+            take().as_slice(),
+            [AppCommand::SetAutostart {
+                enabled: true,
+                hidden: true
+            }]
+        ));
+        sidebar.render(base.clone());
+        take();
+
+        // The tray colour is a preference.
+        sidebar.tray_color.set_selected(1);
+        assert!(matches!(
+            take().as_slice(),
+            [AppCommand::SetPreferences { changes }]
+                if changes.tray_icon_color.as_deref() == Some("black")
+        ));
+
+        // Settings still on their way to the device are shown, not the old state.
+        let mut pending = (*base).clone();
+        pending.unit_intents = Arc::new(indexmap::IndexMap::from([(
+            a.id,
+            vec![
+                DeviceSetting::GainRaw(1500),
+                DeviceSetting::HeadphoneDb(-6.0),
+                DeviceSetting::Phantom(true),
+                DeviceSetting::LowImpedance(true),
+                DeviceSetting::MonitorMix(5),
+                DeviceSetting::Mute(true),
+            ],
+        )]));
+        sidebar.render(Arc::new(pending));
+        assert_eq!(sidebar.gain.widget().value(), 1500.0);
+        assert_eq!(sidebar.headphone.widget().value(), -6.0);
+        assert!(take().is_empty(), "rendering sends nothing");
+    }
+
+    #[test]
+    #[ignore = "requires the isolated installed GTK test runner"]
     fn gain_lock_and_knob_mode_are_described() {
         crate::ui::test_support::init_gtk();
         let rig = Rig::new(serde_json::json!({}), vec![unit("A", 1, -24.0)]);
