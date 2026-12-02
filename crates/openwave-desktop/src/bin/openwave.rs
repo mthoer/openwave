@@ -161,4 +161,31 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn informational_and_invalid_options_return_before_any_gui_or_host_work() {
+        let run = |line: &str| dispatch(line.split_whitespace().map(str::to_owned).collect());
+        assert_eq!(run("openwave --help"), 0);
+        assert_eq!(run("openwave -h"), 0);
+        assert_eq!(run("openwave --version"), 0);
+        for invalid in [
+            "openwave --uninstall --hide",
+            "openwave --uninstall --version",
+            "openwave --yes",
+            "openwave --dry-run",
+            "openwave --delete-settings",
+            "openwave --migrate-launchers-from relative/bin/openwave",
+            "openwave --migrate-launchers-from /old/bin/openwave --hide",
+        ] {
+            assert_eq!(run(invalid), 2, "{invalid}");
+        }
+        // A dry run changes nothing; a previous executable that does not exist
+        // cannot authorize a migration.
+        assert_ne!(
+            run(
+                "openwave --migrate-launchers-from /nonexistent/openwave-old/bin/openwave --dry-run"
+            ),
+            0
+        );
+    }
 }
