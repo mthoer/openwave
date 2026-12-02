@@ -961,6 +961,11 @@ mod privilege_tests {
                 .message
                 .starts_with("Original non-root login UID is required")
         );
+        // The real lookup reads this process's environment and /etc/passwd.
+        assert_eq!(
+            login_uid().ok(),
+            login_uid_from(|name| std::env::var(name).ok(), Path::new("/etc/passwd")).ok()
+        );
     }
 
     #[test]
