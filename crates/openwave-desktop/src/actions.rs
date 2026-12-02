@@ -235,4 +235,68 @@ mod tests {
         assert!(command("reset-device", &(5u32, 300u32, false).to_variant()).is_err());
         assert!(command("reset-device", &"5:2".to_variant()).is_err());
     }
+
+    #[test]
+    fn every_remote_action_maps_to_its_command() {
+        let level = |source: &str| (source, 0.5f64).to_variant();
+        let cell = |source: &str, mix: &str| (source, mix, 0.25f64).to_variant();
+        assert!(matches!(
+            command("switch-group", &"Play".to_variant()).unwrap(),
+            AppCommand::SwitchGroup { group } if group == "Play"
+        ));
+        assert!(matches!(
+            command("toggle-source-mute", &"mic".to_variant()).unwrap(),
+            AppCommand::ToggleSourceMute { source } if source.as_str() == "mic"
+        ));
+        assert!(matches!(
+            command("set-source-level", &level("mic")).unwrap(),
+            AppCommand::SetSourceLevel { source, level } if source.as_str() == "mic" && level == 0.5
+        ));
+        assert!(matches!(
+            command("set-cell-level", &cell("mic", "chat")).unwrap(),
+            AppCommand::SetCellLevel { source, mix, level }
+                if source.as_str() == "mic" && mix.as_str() == "chat" && level == 0.25
+        ));
+        assert!(matches!(
+            command("toggle-cell-mute", &("mic", "chat").to_variant()).unwrap(),
+            AppCommand::ToggleCellMute { source, mix } if source.as_str() == "mic" && mix.as_str() == "chat"
+        ));
+        assert!(matches!(
+            command("toggle-fx", &("mic", "gate").to_variant()).unwrap(),
+            AppCommand::ToggleFx { source, effect } if source.as_str() == "mic" && effect == "gate"
+        ));
+        assert!(matches!(
+            command("save-scene", &"Evening".to_variant()).unwrap(),
+            AppCommand::SaveScene { name } if name == "Evening"
+        ));
+        assert!(matches!(
+            command("apply-scene", &"evening".to_variant()).unwrap(),
+            AppCommand::ApplyScene { scene } if scene.as_str() == "evening"
+        ));
+        assert!(matches!(
+            command("delete-scene", &"evening".to_variant()).unwrap(),
+            AppCommand::DeleteScene { scene } if scene.as_str() == "evening"
+        ));
+
+        // Wrong types, invalid identities and unknown names are refused.
+        assert_eq!(
+            command("set-source-level", &"mic".to_variant())
+                .unwrap_err()
+                .message,
+            "Wrong action parameter type"
+        );
+        for (name, value) in [
+            ("toggle-source-mute", "".to_variant()),
+            ("set-cell-level", cell("mic", "")),
+            ("apply-scene", "".to_variant()),
+        ] {
+            assert!(command(name, &value).is_err(), "{name}");
+        }
+        assert_eq!(
+            command("format-disk", &"x".to_variant())
+                .unwrap_err()
+                .message,
+            "Unknown remote action"
+        );
+    }
 }
