@@ -48,6 +48,10 @@ jobs:
           rustup toolchain install 1.98.1 --profile minimal --component llvm-tools-preview
           cargo install --locked cargo-llvm-cov@0.9.2
           pipx install diff-cover==11.0.5
+      - name: Create the empty per-user RPM database once
+        # Ubuntu's rpm keeps it in ~/.rpmdb; parallel tests that query package
+        # ownership would otherwise race to create it and fail at random.
+        run: rpm --initdb
       - name: Instrument every test process
         # show-env lets tests run as ordinary processes (one per GTK test, some
         # as root) while writing profiles for a single report.
