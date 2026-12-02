@@ -115,13 +115,23 @@ pub(crate) fn has_symlink_ancestor(path: &Path) -> Result<bool> {
 fn nonempty_env(name: &str) -> Option<std::ffi::OsString> {
     env::var_os(name).filter(|value| !value.is_empty())
 }
+/// The home directory with links above it resolved. Atomic systems link /home
+/// to /var/home; that system layout is not externally managed integration,
+/// while links below the home directory still are.
+pub fn home_dir() -> Result<PathBuf> {
+    home_from(nonempty_env("HOME"))
+}
+fn home_from(home: Option<std::ffi::OsString>) -> Result<PathBuf> {
+    let home =
+        home.ok_or_else(|| OperationError::unavailable("HOME is unset; cannot locate user state"))?;
+    let home = absolute(PathBuf::from(home))?;
+    Ok(fs::canonicalize(&home).unwrap_or(home))
+}
 fn xdg(name: &str, fallback: &str) -> Result<PathBuf> {
     if let Some(value) = nonempty_env(name) {
         return absolute(PathBuf::from(value));
     }
-    let home = nonempty_env("HOME")
-        .ok_or_else(|| OperationError::unavailable("HOME is unset; cannot locate user state"))?;
-    absolute(PathBuf::from(home).join(fallback))
+    absolute(home_dir()?.join(fallback))
 }
 pub fn xdg_config_home() -> Result<PathBuf> {
     xdg("XDG_CONFIG_HOME", ".config")
@@ -627,4 +637,40 @@ pub fn trusted_for_root(path: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod home_tests {
+    use super::*;
+
+    #[test]
+    fn links_above_the_home_directory_are_resolved_but_not_below_it() {
+        let root = tempfile::tempdir().unwrap();
+        let real = root.path().join("var/home/user");
+        fs::create_dir_all(real.join("config")).unwrap();
+        // Like /home -> var/home on Fedora Atomic.
+        std::os::unix::fs::symlink("var/home", root.path().join("home")).unwrap();
+        let linked = root.path().join("home/user");
+        assert!(has_symlink_ancestor(&linked.join(".config/x")).unwrap());
+
+        let home = home_from(Some(linked.into_os_string())).unwrap();
+        assert_eq!(home, fs::canonicalize(&real).unwrap());
+        assert!(!has_symlink_ancestor(&home.join(".config/x")).unwrap());
+        // A link inside the home directory is still externally managed.
+        std::os::unix::fs::symlink(real.join("config"), real.join(".config")).unwrap();
+        assert!(has_symlink_ancestor(&home.join(".config/x")).unwrap());
+
+        let missing = root.path().join("missing");
+        assert_eq!(
+            home_from(Some(missing.clone().into_os_string())).unwrap(),
+            missing
+        );
+        assert!(home_from(Some("relative".into())).is_err());
+        assert!(
+            home_from(None)
+                .unwrap_err()
+                .message
+                .starts_with("HOME is unset")
+        );
+    }
 }
