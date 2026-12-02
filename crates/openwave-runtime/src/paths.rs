@@ -674,3 +674,105 @@ mod home_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    fn message<T: std::fmt::Debug>(result: Result<T>) -> String {
+        result.unwrap_err().message
+    }
+
+    #[test]
+    fn login_accounts_come_from_the_password_database() {
+        let uid = rustix::process::getuid().as_raw();
+        let (name, _, home) = user_account(uid).unwrap();
+        assert!(!name.is_empty() && home.is_absolute());
+        assert_eq!(
+            message(user_account(u32::MAX - 7)),
+            "Original login account not found"
+        );
+    }
+
+    #[test]
+    fn installation_identities_must_be_canonical_real_directories() {
+        let root = tempfile::tempdir().unwrap();
+        let real = fs::canonicalize(root.path()).unwrap().join("install");
+        fs::create_dir(&real).unwrap();
+        assert_eq!(canonical_lock_identity(&real, false).unwrap(), real);
+        assert_eq!(
+            message(canonical_lock_identity(&real.join("./x"), true)),
+            "Installation identity must be canonical"
+        );
+        let link = real.with_file_name("link");
+        symlink(&real, &link).unwrap();
+        assert_eq!(
+            message(canonical_lock_identity(&link, false)),
+            "Installation identity changed or contains a symlink"
+        );
+        // A removed installation may be named while its parents are real directories.
+        let missing = real.join("gone/deeper");
+        assert_eq!(canonical_lock_identity(&missing, true).unwrap(), missing);
+        assert!(canonical_lock_identity(&missing, false).is_err());
+        assert_eq!(
+            message(canonical_lock_identity(&link.join("gone"), true)),
+            "Missing installation identity has an unsafe ancestor"
+        );
+        fs::write(real.join("file"), b"").unwrap();
+        assert!(canonical_lock_identity(&real.join("file/gone"), true).is_err());
+        assert_eq!(
+            message(has_symlink_ancestor(Path::new("relative"))),
+            "Integration path must be absolute and normalized"
+        );
+        assert!(has_symlink_ancestor(&real.join("../x")).is_err());
+    }
+
+    #[test]
+    fn executables_versions_and_names_are_checked_before_use() {
+        let root = tempfile::tempdir().unwrap();
+        let prefix = fs::canonicalize(root.path()).unwrap();
+        let file = |relative: &str, mode: u32| {
+            let path = prefix.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, b"fixture").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            path
+        };
+        let maintenance = file("libexec/openwave-maintenance", 0o755);
+        file("bin/openwave", 0o755);
+        file("bin/openwave-probe", 0o644);
+        let plain = file("plain", 0o644);
+        assert!(message(executable_file(&plain)).starts_with("Not an executable file"));
+
+        let version = prefix.join("VERSION");
+        assert!(!version_witness(&version), "missing");
+        fs::write(&version, "0.0.0-other").unwrap();
+        assert!(!version_witness(&version), "another version");
+        fs::write(&version, format!("{VERSION}\n")).unwrap();
+        assert!(version_witness(&version));
+
+        let paths = RuntimePaths {
+            executable: prefix.join("bin/openwave"),
+            maintenance: maintenance.clone(),
+            data: prefix.join("share/openwave"),
+            identity: prefix.join("share/openwave"),
+            prefix: Some(prefix.clone()),
+            source: None,
+        };
+        assert_eq!(
+            paths.bin_file("openwave").unwrap(),
+            prefix.join("bin/openwave")
+        );
+        assert_eq!(paths.bin_file("openwave-maintenance").unwrap(), maintenance);
+        assert!(paths.bin_file("openwave-probe").is_err(), "not executable");
+        assert_eq!(
+            message(paths.bin_file("sh")),
+            "Not an OpenWave executable name"
+        );
+        assert_eq!(
+            message(check_gui_owner(Some("com.github.openwave"))),
+            "Only an existing unique session-bus owner can be allowed"
+        );
+    }
+}
