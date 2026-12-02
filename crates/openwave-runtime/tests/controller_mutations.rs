@@ -2320,3 +2320,117 @@ fn uninstall_requests_must_target_this_installation() {
     );
     assert_eq!(f.handle.snapshot().lifecycle, Lifecycle::Running);
 }
+
+#[test]
+fn a_backend_that_cannot_start_reports_why_and_rejects_work() {
+    let root = tempfile::tempdir().unwrap();
+    let (handle, _events) = RuntimeHandle::start_with(root.path().to_owned(), || {
+        Err(OperationError::unavailable("no audio session"))
+    })
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while handle.snapshot().lifecycle != Lifecycle::Stopped {
+        assert!(Instant::now() < deadline, "startup failure deadline");
+        thread::sleep(Duration::from_millis(2));
+    }
+    let snapshot = handle.snapshot();
+    assert_eq!(
+        snapshot.setup_phase,
+        SetupPhase::Failed("no audio session".into())
+    );
+    assert!(
+        snapshot
+            .errors
+            .iter()
+            .any(|issue| issue.target == "startup")
+    );
+    assert!(
+        handle.submit(AppCommand::Reconnect).is_err(),
+        "nothing is accepted"
+    );
+}
+
+#[test]
+fn autostart_setup_meter_and_device_reports_reach_the_snapshot() {
+    let mut f = Rig::new(json!({}), json!({}), None);
+    let incoming = f.incoming.clone();
+    let send = |event| incoming.send(event).unwrap();
+
+    // Autostart: the actual state is shown; failures become issues.
+    send(BackendEvent::Autostart {
+        job: None,
+        actual: Ok((true, true)),
+        error: None,
+    });
+    f.wait(|s| s.autostart && s.hidden_autostart);
+    send(BackendEvent::Autostart {
+        job: None,
+        actual: Err(OperationError::unavailable("unreadable entry")),
+        error: Some(OperationError::unavailable("write refused")),
+    });
+    f.wait(|s| {
+        s.errors
+            .iter()
+            .any(|issue| issue.target == "autostart" && issue.message.contains("write refused"))
+    });
+
+    // A failed setup is reported as such.
+    send(BackendEvent::Setup {
+        job: u64::MAX,
+        result: Err(OperationError::unavailable("udev refused")),
+    });
+    f.wait(|s| matches!(&s.setup_phase, SetupPhase::Failed(text) if text.contains("udev refused")));
+
+    // Meters accept only finite peaks for current targets.
+    let identity = NodeIdentity {
+        server_cookie: 1,
+        object_serial: "1".into(),
+    };
+    for (key, peak) in [
+        ("src:unknown", 0.5),
+        ("other:x", 0.5),
+        ("src:nan", f64::NAN),
+    ] {
+        send(BackendEvent::Meter(openwave_runtime::meter::MeterEvent {
+            key: key.into(),
+            identity: identity.clone(),
+            generation: 1,
+            peak,
+        }));
+    }
+    f.barrier("meters settled");
+    assert!(f.handle.snapshot().meters.is_empty());
+
+    // A worker that answers for another unit is an identity failure.
+    let (a, b) = (unit(1, "A", false), unit(2, "B", false));
+    send(BackendEvent::Unit(a.clone()));
+    send(BackendEvent::Unit(b.clone()));
+    f.wait(|s| s.units.len() == 2);
+    let edit = f.submit(AppCommand::SetDeviceSetting {
+        unit: a.id,
+        setting: DeviceSetting::Mute(true),
+        timing: EditTiming::Immediate,
+    });
+    let job = f.device_job();
+    send(BackendEvent::DeviceFinished {
+        job: job.0,
+        unit: b.id,
+        result: Ok(b.state.known().unwrap().clone()),
+    });
+    match f.result(edit) {
+        CommandOutcome::Rejected(error) => {
+            assert_eq!(
+                error.message,
+                "device identity: Worker completion changed captured unit"
+            )
+        }
+        other => panic!("unexpected outcome {other:?}"),
+    }
+    // A late completion for a job that is no longer owned changes nothing.
+    send(BackendEvent::DeviceFinished {
+        job: job.0,
+        unit: a.id,
+        result: Ok(a.state.known().unwrap().clone()),
+    });
+    f.barrier("late completion ignored");
+}
