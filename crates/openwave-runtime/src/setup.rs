@@ -232,13 +232,17 @@ pub fn run_with(paths: &RuntimePaths, mixes: &Mixes, host: &HostContext) -> Resu
     let mut messages = Vec::new();
     let mut needs_replug = false;
     if !udev_installed(host)? {
-        paths::trusted_for_root(&paths.maintenance).map_err(|e| OperationError::new(ErrorCode::Identity,format!("Cannot elevate this maintenance helper: {e}. Ask an administrator to install OpenWave or its exact USB rules.")))?;
-        host.command(
-            "pkexec",
-            &[service::text_path(&paths.maintenance)?, "install-udev"],
-            Duration::from_secs(120),
-        )?;
-        messages.push(tr("USB permissions configured; reconnect the device")); // LCOV_EXCL_LINE: follows the pkexec-elevated rule install, which needs a trusted root-owned helper
+        match paths::trusted_for_root(&paths.maintenance) {
+            Ok(()) => {
+                host.command(
+                    "pkexec",
+                    &[service::text_path(&paths.maintenance)?, "install-udev"],
+                    Duration::from_secs(120),
+                )?;
+            }
+            Err(helper) => publish_rule_as_admin(host, &helper)?,
+        }
+        messages.push(tr("USB permissions configured; reconnect the device"));
         needs_replug = true;
     }
     let wp_path = wireplumber_path(host);
@@ -272,6 +276,95 @@ pub fn run_with(paths: &RuntimePaths, mixes: &Mixes, host: &HostContext) -> Resu
         needs_replug,
         message: messages.join(". "),
     })
+}
+/// Root-owned shells for the fixed rule script, resolved to their real file.
+const SYSTEM_SHELLS: [&str; 2] = ["/usr/bin/sh", "/bin/sh"];
+
+/// A checkout or user-prefix helper is user-owned and must never run as root.
+/// Instead a root-owned shell runs a fixed script, shown in the authorization
+/// prompt, that publishes exactly OpenWave's rule and reloads udev.
+fn publish_rule_as_admin(host: &HostContext, helper: &OperationError) -> Result<()> {
+    let path = host.udev_directory.join(RULE_NAME);
+    if service::read_optional(&path)?.is_some_and(|text| !owned_rule_file(&text)) {
+        return Err(OperationError::new(
+            ErrorCode::Identity,
+            "USB rule has unowned content; preserved",
+        ));
+    }
+    if host
+        .commands
+        .package_owner(std::slice::from_ref(&path))?
+        .is_some()
+    {
+        return Err(OperationError::new(
+            ErrorCode::Identity,
+            "USB rules are package-owned; use their package manager",
+        ));
+    }
+    let shell = SYSTEM_SHELLS
+        .iter()
+        .filter_map(|shell| fs::canonicalize(shell).ok())
+        .find(|shell| paths::trusted_for_root(shell).is_ok());
+    let (Some(shell), true) = (shell, host.commands.available("pkexec")) else {
+        return Err(OperationError::new(
+            ErrorCode::Identity,
+            format!(
+                "Cannot elevate this maintenance helper: {helper}. Ask an administrator to install OpenWave or its exact USB rules."
+            ),
+        ));
+    };
+    let output = host.commands.run(
+        "pkexec",
+        &[
+            service::text_path(&shell)?.to_owned(),
+            "-c".into(),
+            rule_script(&host.udev_directory)?,
+        ],
+        Duration::from_secs(120),
+    )?;
+    match output.status.code() {
+        Some(0) => Ok(()),
+        // pkexec: the prompt was dismissed or authorization was refused.
+        Some(126 | 127) => Err(OperationError::new(
+            ErrorCode::Cancelled,
+            tr("Administrator authorization was not granted; USB permissions are unchanged"),
+        )),
+        _ => {
+            let error = String::from_utf8_lossy(&output.stderr);
+            Err(OperationError::unavailable(trf(
+                "Installing the USB rule failed: {error}",
+                &[("error", &error.trim())],
+            )))
+        }
+    }
+}
+
+/// The script publishes the rule atomically, then reloads and replays udev for
+/// each supported device. Every value is fixed or a quoted directory path.
+fn rule_script(directory: &Path) -> Result<String> {
+    let directory = service::text_path(directory)?;
+    if !Path::new(directory).is_absolute() || directory.contains('\'') {
+        return Err(OperationError::invalid("Unquotable USB rule directory"));
+    }
+    let lines: String = udev_rules()
+        .lines()
+        .map(|line| format!(" '{line}'"))
+        .collect();
+    let triggers: String = PROFILES
+        .iter()
+        .map(|p| {
+            format!(
+                "udevadm trigger --subsystem-match=usb --attr-match=idVendor={:04x} --attr-match=idProduct={:04x}\n",
+                p.vid, p.pid
+            )
+        })
+        .collect();
+    Ok(format!(
+        "set -eu\numask 022\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\ndir='{directory}'\nmkdir -p \"$dir\"\n\
+         tmp=$(mktemp \"$dir/.openwave-XXXXXX\")\ntrap 'rm -f \"$tmp\"' EXIT\n\
+         printf '%s\\n'{lines} > \"$tmp\"\nchmod 0644 \"$tmp\"\nmv -f \"$tmp\" \"$dir/{RULE_NAME}\"\n\
+         trap - EXIT\nudevadm control --reload-rules\n{triggers}"
+    ))
 }
 pub fn run(paths: &RuntimePaths, mixes: &Mixes) -> Result<SetupOutcome> {
     run_with(paths, mixes, &HostContext::discover()?)
@@ -573,6 +666,35 @@ mod tests {
         assert!(reload.message.starts_with("udevadm reload failed: out err"));
         let trigger = update_rules(&udevadm(Some(1))).unwrap_err();
         assert!(trigger.message.starts_with("udevadm trigger for 0fd9:"));
+    }
+
+    #[test]
+    fn the_admin_script_publishes_exactly_the_rule() {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("rules.d");
+        let script = rule_script(&directory).unwrap();
+        for profile in PROFILES {
+            assert!(script.contains(&format!("--attr-match=idProduct={:04x}", profile.pid)));
+        }
+        // Without root only the reload fails; the rule is already published.
+        let _ = std::process::Command::new("sh")
+            .args(["-c", &script])
+            .output()
+            .unwrap();
+        let rule = directory.join(RULE_NAME);
+        assert_eq!(fs::read_to_string(&rule).unwrap(), udev_rules());
+        assert_eq!(
+            fs::metadata(&rule).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
+        assert_eq!(
+            fs::read_dir(&directory).unwrap().count(),
+            1,
+            "no temporary left"
+        );
+
+        assert!(rule_script(Path::new("relative")).is_err());
+        assert!(rule_script(&root.path().join("it's")).is_err());
     }
 
     #[test]

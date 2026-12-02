@@ -60,7 +60,7 @@ Only the build runs in the container. Run OpenWave itself, its capture service a
 
 ## First-run host integration
 
-Prepare USB permissions through your administrator **before** using native setup from a checkout or user prefix. Its helper is user-owned and cannot safely be elevated; the GUI's privileged USB installer is available only with a trusted root-owned native installation. Do not copy a user-writable helper into a privileged command line to bypass this check.
+Setup from a checkout or user prefix installs the USB rule after a system authorization prompt (polkit/`pkexec`). Its own helper is user-owned and is never elevated: a root-owned system shell runs a fixed script, visible in the prompt's details, that writes exactly the rule below and reloads udev. An existing rule with foreign content, or one owned by a package, is left alone. If you dismiss the prompt nothing changes; you can also install the rule yourself as shown below. Do not copy a user-writable helper into a privileged command line.
 
 For the enabled profiles, OpenWave's supplied policy is `/etc/udev/rules.d/99-openwave.rules` with:
 

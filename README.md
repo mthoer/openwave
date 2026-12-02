@@ -166,7 +166,7 @@ openwave --help
 openwave --version               # no GTK, audio or USB startup
 ```
 
-For source runs, use `./target/debug/openwave` after the complete build above. Native first-run setup offers USB permissions, per-user audio configuration and capture-keepalive service setup. USB permission changes require a trusted root-owned installed helper; source and user-prefix builds must use administrator-managed USB rules instead. Setup writes audio configuration for the next relevant audio-service start rather than restarting host PipeWire/WirePlumber. Review changes before interrupting an active session yourself, and reconnect the device when prompted.
+For source runs, use `./target/debug/openwave` after the complete build above. Native first-run setup offers USB permissions, per-user audio configuration and capture-keepalive service setup. USB permission changes use a trusted root-owned installed helper; source and user-prefix builds instead ask for authorization to let a root-owned system shell publish exactly OpenWave's USB rule (the user-owned helper is never elevated). Setup writes audio configuration for the next relevant audio-service start rather than restarting host PipeWire/WirePlumber. Review changes before interrupting an active session yourself, and reconnect the device when prompted.
 
 ### Run in the background
 
