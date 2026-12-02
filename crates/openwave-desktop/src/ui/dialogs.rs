@@ -1038,6 +1038,135 @@ mod tests {
 
     #[test]
     #[ignore = "requires the isolated installed GTK test runner"]
+    fn the_source_picker_offers_free_captures_and_running_apps() {
+        crate::ui::test_support::init_gtk();
+        let rig = Rig::new(serde_json::json!({}), vec![]);
+        let window = adw::Window::new();
+        window.present();
+        let sent = Rc::new(RefCell::new(Vec::<AppCommand>::new()));
+        let log = sent.clone();
+        let submit: crate::Submit = Rc::new(move |command| log.borrow_mut().push(command));
+        let identity = |serial: &str| NodeIdentity {
+            server_cookie: 1,
+            object_serial: serial.into(),
+        };
+        let capture = |node: &str, name: &str| CaptureSnapshot {
+            identity: identity(node),
+            node_id: 1,
+            node_name: node.into(),
+            name: name.into(),
+            muted: Observation::Known(false),
+            channels: Some(1),
+            properties: Default::default(),
+        };
+        let mut snapshot = (*rig.snapshot()).clone();
+        snapshot.captures = Arc::new(vec![
+            capture("alsa_input.usb-headset", "Headset Mic"),
+            capture("openwave_capture_chat", "OpenWave Chat"),
+            capture("alsa_output.speakers.monitor", "Monitor of Speakers"),
+        ]);
+        snapshot.streams = Arc::new(vec![StreamSnapshot {
+            identity: identity("40"),
+            node_id: 40,
+            node_name: "spotify".into(),
+            app_name: "Spotify".into(),
+            binary: "spotify-bin".into(),
+            sink: None,
+            pulse_index: None,
+        }]);
+        let snapshot = Arc::new(snapshot);
+        let open = |kind: &str| {
+            add_source(
+                window.upcast_ref(),
+                snapshot.clone(),
+                icons(),
+                submit.clone(),
+            );
+            let nav = window
+                .visible_dialog()
+                .unwrap()
+                .child()
+                .unwrap()
+                .downcast::<adw::NavigationView>()
+                .unwrap();
+            descendants::<adw::ActionRow>(&nav.visible_page().unwrap())
+                .into_iter()
+                .find(|row| row.title() == kind)
+                .unwrap()
+                .emit_by_name::<()>("activated", &[]);
+            nav
+        };
+        let button = |page: &adw::NavigationPage, label: &str| {
+            descendants::<gtk::Button>(page)
+                .into_iter()
+                .find(|button| button.label().as_deref() == Some(label))
+                .unwrap()
+        };
+
+        // Only a free physical capture is offered, not OpenWave's own or monitors.
+        let nav = open(tr("Capture Device"));
+        let page = nav.visible_page().unwrap();
+        let rows: Vec<_> = descendants::<adw::ActionRow>(&page)
+            .into_iter()
+            .map(|row| row.title().to_string())
+            .collect();
+        assert_eq!(rows, ["Headset Mic"]);
+        let list = descendants::<gtk::ListBox>(&page).remove(0);
+        list.select_row(list.row_at_index(0).as_ref());
+        button(&page, tr("Next")).emit_clicked();
+        button(&nav.visible_page().unwrap(), tr("Add Source")).emit_clicked();
+        assert!(matches!(
+            sent.borrow_mut().drain(..).as_slice(),
+            [AppCommand::AddSource { source }]
+                if source.kind == SourceKind::Device && source.node_name == "alsa_input.usb-headset"
+        ));
+
+        // A running app is offered and its names can be picked, removed and typed.
+        let nav = open(tr("Application"));
+        let page = nav.visible_page().unwrap();
+        let list = descendants::<gtk::ListBox>(&page).remove(0);
+        let spotify = descendants::<adw::ActionRow>(&page)
+            .into_iter()
+            .find(|row| row.title() == "Spotify")
+            .expect("the running app is offered");
+        list.select_row(Some(spotify.upcast_ref::<gtk::ListBoxRow>()));
+        button(&page, tr("Next")).emit_clicked();
+        let page = nav.visible_page().unwrap();
+        let running = descendants::<gtk::MenuButton>(&page)
+            .into_iter()
+            .find(|button| button.label().as_deref() == Some(tr("From running apps")))
+            .unwrap();
+        let popover = running.popover().unwrap();
+        descendants::<gtk::Button>(&popover)
+            .into_iter()
+            .find(|button| button.label().as_deref() == Some("spotify-bin"))
+            .unwrap()
+            .emit_clicked();
+        let stop = trf("Stop matching {name}", &[("name", &"Spotify")]);
+        descendants::<gtk::Button>(&page)
+            .into_iter()
+            .find(|button| button.tooltip_text().as_deref() == Some(stop.as_str()))
+            .unwrap()
+            .emit_clicked();
+        let pending = descendants::<adw::EntryRow>(&page)
+            .into_iter()
+            .find(|row| row.title() == tr("Add an application"))
+            .unwrap();
+        pending.set_text("player, player");
+        pending.emit_by_name::<()>("entry-activated", &[]);
+        button(&page, tr("Add Source")).emit_clicked();
+        assert!(matches!(
+            sent.borrow_mut().drain(..).as_slice(),
+            [AppCommand::AddSource { source }]
+                if source.kind == SourceKind::App
+                    && source.name == "Spotify"
+                    && source.match_app_names == ["spotify-bin", "player"]
+        ));
+        window.destroy();
+    }
+
+    #[test]
+    #[ignore = "requires the isolated installed GTK test runner"]
     fn manual_pending_binding_creates_named_application() {
         crate::ui::test_support::init_gtk();
         let rig = Rig::new(serde_json::json!({}), vec![]);
