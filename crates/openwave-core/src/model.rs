@@ -894,3 +894,135 @@ impl AppSnapshot {
         Ok(serde_json::to_string(&levels)?)
     }
 }
+
+#[cfg(test)]
+mod decoding_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn error<T: fmt::Debug>(result: Result<T>) -> String {
+        result.unwrap_err().message
+    }
+
+    #[test]
+    fn identifiers_print_and_borrow_as_their_text() {
+        let id = SourceId::new("mic").unwrap();
+        assert_eq!(id.to_string(), "mic");
+        assert_eq!(AsRef::<str>::as_ref(&id), "mic");
+    }
+
+    #[test]
+    fn matrix_state_reads_legacy_values_and_refuses_ambiguous_ones() {
+        let state = MatrixState::from_value(json!({
+            "output": "speakers",
+            "volumes": {"personal": {"volume": "0.5"}, "chat": {"volume": true}},
+            "mic.personal": {"volume": 0.25, "muted": true},
+            "custom": 1
+        }))
+        .unwrap();
+        assert_eq!(state.outputs[&MixId::new("personal").unwrap()], "speakers");
+        assert_eq!(state.volumes[&MixId::new("personal").unwrap()].volume, 0.5);
+        assert_eq!(state.volumes[&MixId::new("chat").unwrap()].volume, 1.0);
+        assert!(state.cells["mic.personal"].muted);
+        assert_eq!(state.extra["custom"], 1);
+
+        assert_eq!(
+            error(MatrixState::from_value(json!([]))),
+            "matrix must be an object"
+        );
+        assert_eq!(
+            error(MatrixState::from_value(
+                json!({"volumes": {"personal": {"volume": "loud"}}})
+            )),
+            "Invalid numeric level"
+        );
+        assert_eq!(
+            error(MatrixState::from_value(
+                json!({"volumes": {"personal": {"volume": [1]}}})
+            )),
+            "Invalid numeric level"
+        );
+        assert_eq!(
+            error(MatrixState::from_value(
+                json!({"volumes": {"personal": {"muted": true}}})
+            )),
+            "Master requires volume"
+        );
+        assert_eq!(
+            error(MatrixState::from_value(
+                json!({"outputs": {"personal": ""}})
+            )),
+            "Output must be a nonempty sink name, auto or none"
+        );
+        assert!(
+            MatrixState::from_value(
+                json!({"volumes": {"personal": {"volume": 1, "muted": "yes"}}})
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn sources_refuse_mismatched_identity_kind_and_legacy_binding() {
+        assert_eq!(
+            error(normalize_sources(json!({"mic": {"id": "other"}}))),
+            "Source identity mismatch"
+        );
+        assert_eq!(
+            error(normalize_sources(json!({"mic": {"kind": "speaker"}}))),
+            "Unknown source kind"
+        );
+        assert_eq!(
+            error(normalize_sources(json!({"mic": {"match_app_name": 5}}))),
+            "Legacy binding must be a string"
+        );
+        assert_eq!(
+            error(normalize_sources(json!({"mic": {"name": 5}}))),
+            "name must be a string"
+        );
+        let legacy = normalize_sources(json!({"player": {"match_app_name": "Player"}})).unwrap();
+        assert_eq!(
+            legacy[&SourceId::new("player").unwrap()].match_app_names,
+            ["Player"]
+        );
+    }
+
+    #[test]
+    fn preferences_refuse_bad_geometry_and_colours() {
+        assert_eq!(
+            error(Preferences::from_value(json!({"width": "wide"}))),
+            "width must be an integer"
+        );
+        assert_eq!(
+            error(Preferences::from_value(json!({"height": 1_i64 << 40}))),
+            "Geometry is out of range"
+        );
+        assert_eq!(
+            error(Preferences::from_value(json!({"tray_icon_color": "red"}))),
+            "Tray icon color must be white or black"
+        );
+        let small = Preferences::from_value(json!({"width": 100, "height": 100})).unwrap();
+        assert_eq!(
+            (small.width, small.height),
+            (820, 480),
+            "minimum window size"
+        );
+    }
+
+    #[test]
+    fn remote_scene_and_level_reports_are_json() {
+        let mut snapshot = AppSnapshot::default();
+        let mut desired = (*snapshot.desired).clone();
+        desired.scenes.insert(
+            crate::scenes::SceneId::new("evening").unwrap(),
+            serde_json::from_value(json!({"name": "Evening"})).unwrap(),
+        );
+        snapshot.desired = Arc::new(desired);
+        snapshot.meters = Arc::new(IndexMap::from([("src:mic".to_owned(), 0.123_456_7)]));
+        assert_eq!(
+            snapshot.action_scenes().unwrap(),
+            r#"{"evening":"Evening"}"#
+        );
+        assert_eq!(snapshot.action_levels().unwrap(), r#"{"src:mic":0.1235}"#);
+    }
+}
