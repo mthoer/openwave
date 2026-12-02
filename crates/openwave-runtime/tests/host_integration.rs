@@ -40,6 +40,7 @@ struct Commands {
     runit_status: Mutex<String>,
     setup_files: Mutex<Vec<PathBuf>>,
     launcher: Mutex<Option<PathBuf>>,
+    pkexec_status: Mutex<Option<i32>>,
 }
 fn output(code: i32, text: &str) -> Output {
     Output {
@@ -63,6 +64,11 @@ impl HostCommands for Commands {
     }
     fn run(&self, program: &str, args: &[String], _: Duration) -> Result<Output> {
         fixture_lock(&self.calls)?.push((program.into(), args.to_vec()));
+        if program == "pkexec" {
+            if let Some(code) = *fixture_lock(&self.pkexec_status)? {
+                return Ok(output(code, ""));
+            }
+        }
         if fixture_lock(&self.fail)?
             .as_ref()
             .is_some_and(|s| args.iter().any(|a| a == s))
@@ -1091,4 +1097,92 @@ fn sink_definition_identity_changes_only_with_owned_definition() {
     let rendered = setup::render_mixes_conf(&mixes).unwrap();
     assert!(rendered.contains(&format!("node.description = {description}")));
     assert!(rendered.contains(&format!("openwave.definition = \"{after}\"")));
+}
+
+#[test]
+fn a_user_installation_asks_an_administrator_to_publish_only_the_rule() {
+    let mut f = Fixture::new("systemctl");
+    let commands = Arc::new(Commands {
+        available: HashSet::from(["systemctl".into(), "pkexec".into()]),
+        ..Commands::default()
+    });
+    for (to, from) in [
+        (&commands.show, &f.commands.show),
+        (&commands.reload_show, &f.commands.reload_show),
+    ] {
+        *fixture_lock(to).unwrap() = fixture_lock(from).unwrap().clone();
+    }
+    f.commands = commands.clone();
+    f.host.commands = commands;
+    let pkexec = |f: &Fixture| -> Vec<Vec<String>> {
+        fixture_lock(&f.commands.calls)
+            .unwrap()
+            .iter()
+            .filter(|(program, _)| program == "pkexec")
+            .map(|(_, args)| args.clone())
+            .collect()
+    };
+    let rule = f.host.udev_directory.join("99-openwave.rules");
+
+    // A dismissed prompt changes nothing and says so.
+    *fixture_lock(&f.commands.pkexec_status).unwrap() = Some(126);
+    let refused = setup::run_with(&f.paths, &default_mixes(), &f.host).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Cancelled);
+    assert_eq!(
+        refused.message,
+        tr("Administrator authorization was not granted; USB permissions are unchanged")
+    );
+    *fixture_lock(&f.commands.pkexec_status).unwrap() = Some(1);
+    let failed = setup::run_with(&f.paths, &default_mixes(), &f.host).unwrap_err();
+    assert!(failed.message.starts_with(&trf(
+        "Installing the USB rule failed: {error}",
+        &[("error", &"")]
+    )));
+
+    // The helper itself is never elevated; a root-owned shell runs the script.
+    *fixture_lock(&f.commands.pkexec_status).unwrap() = None;
+    let outcome = setup::run_with(&f.paths, &default_mixes(), &f.host).unwrap();
+    assert!(outcome.needs_replug);
+    let calls = pkexec(&f);
+    let args = calls.last().unwrap();
+    assert!(Path::new(&args[0]).is_absolute() && args[0] != f.paths.maintenance.to_str().unwrap());
+    assert_eq!(args[1], "-c");
+    assert!(args[2].contains(&format!("dir='{}'", f.host.udev_directory.display())));
+    assert!(
+        setup::udev_rules()
+            .lines()
+            .all(|line| args[2].contains(&format!("'{line}'")))
+    );
+    assert!(!rule.exists(), "only the script writes the rule");
+
+    // Foreign or package-owned rules are left alone without asking.
+    let asked = pkexec(&f).len();
+    fs::write(&rule, "SUBSYSTEM==\"usb\", MODE=\"0666\"\n").unwrap();
+    assert_eq!(
+        setup::run_with(&f.paths, &default_mixes(), &f.host)
+            .unwrap_err()
+            .message,
+        "USB rule has unowned content; preserved"
+    );
+    fs::remove_file(&rule).unwrap();
+    *fixture_lock(&f.commands.owner).unwrap() = Some(InstallMethod::Rpm);
+    assert_eq!(
+        setup::run_with(&f.paths, &default_mixes(), &f.host)
+            .unwrap_err()
+            .message,
+        "USB rules are package-owned; use their package manager"
+    );
+    *fixture_lock(&f.commands.owner).unwrap() = None;
+    assert_eq!(pkexec(&f).len(), asked);
+
+    // Without pkexec the administrator has to install the rule.
+    let mut bare = Fixture::new("systemctl");
+    bare.host.sandboxed = false;
+    let refused = setup::run_with(&bare.paths, &default_mixes(), &bare.host).unwrap_err();
+    assert!(
+        refused
+            .message
+            .starts_with("Cannot elevate this maintenance helper")
+    );
+    assert!(pkexec(&bare).is_empty());
 }

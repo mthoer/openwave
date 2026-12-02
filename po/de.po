@@ -1110,6 +1110,14 @@ msgstr "Vorhandener Aufnahmedienst des Administrators beibehalten"
 msgid "Capture service configured"
 msgstr "Aufnahmedienst eingerichtet"
 
+#: crates/openwave-runtime/src/setup.rs
+msgid "Administrator authorization was not granted; USB permissions are unchanged"
+msgstr "Die Administrator-Freigabe wurde nicht erteilt; die USB-Berechtigungen sind unverändert"
+
+#: crates/openwave-runtime/src/setup.rs
+msgid "Installing the USB rule failed: {error}"
+msgstr "Die USB-Regel konnte nicht eingerichtet werden: {error}"
+
 #: crates/openwave-runtime/src/uninstall.rs
 msgid "Installation: {method}\nLocation: {location}\n"
 msgstr "Installation: {method}\nOrt: {location}\n"
