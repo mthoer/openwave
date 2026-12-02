@@ -319,3 +319,33 @@ fn owed_resume_never_mutates_replacement_and_survives_until_original_returns() {
     assert!(!fixture.suspended.load(Ordering::Acquire));
     assert!(!restoration.is_pending());
 }
+
+#[test]
+fn the_supervised_runner_serves_recovery_and_keeps_restoring_after_cancel() {
+    let cancel = std::sync::Arc::new(AtomicBool::new(false));
+    let runner = process::CommandRunner::new(cancel.clone());
+    let run = |restoration: bool| {
+        Commands::run(
+            &runner,
+            "printf",
+            &["ok".into()],
+            Duration::from_secs(5),
+            restoration,
+        )
+    };
+    assert_eq!(run(false).unwrap(), b"ok");
+    assert_eq!(run(true).unwrap(), b"ok");
+    assert!(!Commands::cancelled(&runner));
+    let started = std::time::Instant::now();
+    runner.wait(Duration::from_millis(30));
+    assert!(started.elapsed() >= Duration::from_millis(30));
+
+    // After cancellation only restorations still run, and waiting ends at once.
+    cancel.store(true, Ordering::Release);
+    assert!(Commands::cancelled(&runner));
+    assert_eq!(run(true).unwrap(), b"ok");
+    assert_eq!(run(false).unwrap_err().code, ErrorCode::Cancelled);
+    let started = std::time::Instant::now();
+    runner.wait(Duration::from_secs(5));
+    assert!(started.elapsed() < Duration::from_secs(1));
+}

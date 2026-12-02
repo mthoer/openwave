@@ -289,3 +289,76 @@ fn changed_channels_cookie_and_missing_serial_expire_raw_capture_token() {
         ErrorCode::Identity
     );
 }
+
+/// A PipeWire graph holding one capture node with the given serial and channels.
+struct Graph(serde_json::Value);
+impl recovery::Commands for Graph {
+    fn run(
+        &self,
+        program: &str,
+        _: &[String],
+        _: Duration,
+        _: bool,
+    ) -> openwave_core::model::Result<Vec<u8>> {
+        assert_eq!(program, "pw-dump");
+        Ok(serde_json::to_vec(&self.0).unwrap())
+    }
+    fn cancelled(&self) -> bool {
+        false
+    }
+}
+fn graph(serial: serde_json::Value, channels: Option<serde_json::Value>) -> Graph {
+    let mut props = serde_json::json!({
+        "node.name": "raw_mic", "media.class": "Audio/Source", "object.serial": serial
+    });
+    if let Some(channels) = channels {
+        props["audio.channels"] = channels;
+    }
+    Graph(serde_json::json!([
+        {"type": "PipeWire:Interface:Core", "info": {"cookie": 1}},
+        {"id": 5, "type": "PipeWire:Interface:Node", "info": {"state": "running", "props": props}}
+    ]))
+}
+
+#[test]
+fn calibration_measures_only_the_same_capture_node_and_channel_count() {
+    let current = token(9);
+    let valid = |fixture: Graph| calibration::validate_token(&current, &fixture);
+    valid(graph("9".into(), Some(1.into()))).unwrap();
+    valid(graph(9.into(), Some("1".into()))).unwrap();
+    // Without a reported count PipeWire captures stereo, which a mono token is not.
+    assert_eq!(
+        valid(graph("9".into(), None)).unwrap_err().message,
+        "Calibration capture channels changed"
+    );
+    let stereo = CalibrationToken {
+        channels: 2,
+        ..current.clone()
+    };
+    calibration::validate_token(&stereo, &graph("9".into(), None)).unwrap();
+    // A replaced node (another serial) is never measured.
+    assert_eq!(
+        valid(graph("10".into(), Some(1.into()))).unwrap_err().code,
+        ErrorCode::Identity
+    );
+    assert_eq!(
+        valid(graph("9".into(), Some("many".into())))
+            .unwrap_err()
+            .message,
+        "Capture channels are unavailable"
+    );
+    assert_eq!(
+        valid(graph("9".into(), Some(2.into())))
+            .unwrap_err()
+            .message,
+        "Calibration capture channels changed"
+    );
+}
+
+#[test]
+fn a_capture_without_a_reachable_target_fails_instead_of_recording_elsewhere() {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let started = Instant::now();
+    assert!(capture_raw("openwave_missing_calibration_target", 1, 1, cancel).is_err());
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
