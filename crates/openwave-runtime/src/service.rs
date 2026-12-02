@@ -76,10 +76,7 @@ impl HostContext {
             .ok_or_else(|| {
                 OperationError::new(ErrorCode::Unavailable, "Cannot resolve current login UID")
             })?;
-        let home = std::env::var_os("HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .ok_or_else(|| OperationError::new(ErrorCode::Unavailable, "HOME is unavailable"))?;
+        let home = paths::home_dir()?;
         Ok(Self {
             config_home: paths::xdg_config_home()?,
             data_home: paths::xdg_data_home()?,
@@ -225,6 +222,18 @@ fn daemon_path(paths: &RuntimePaths) -> PathBuf {
         .as_ref()
         .map(|p| p.join("bin/openwave-daemon"))
         .unwrap_or_else(|| paths.executable.with_file_name("openwave-daemon"))
+}
+/// systemd reports unit paths through HOME, which may differ from the resolved
+/// home directory by links above it (Fedora Atomic's /home). Only the directory
+/// is resolved: a linked unit file itself still reads as a different location.
+pub(crate) fn same_location(reported: &Path, local: &Path) -> bool {
+    let directory = |path: &Path| {
+        path.parent()
+            .and_then(|parent| fs::canonicalize(parent).ok())
+    };
+    reported == local
+        || (reported.file_name() == local.file_name()
+            && directory(reported).is_some_and(|parent| Some(parent) == directory(local)))
 }
 fn same_path(a: &Path, b: &Path) -> bool {
     // Missing stale launchers are accepted only at their exact same-install path.
@@ -471,7 +480,7 @@ fn observe_systemd(paths: &RuntimePaths, host: &HostContext) -> Result<Option<Sy
             "Capture service belongs to another or unproven installation; preserved",
         ));
     }
-    let managed = fragment != local
+    let managed = !same_location(&fragment, &local)
         || paths::has_symlink_ancestor(&local)?
         || host
             .commands
@@ -644,7 +653,7 @@ pub fn install_with(paths: &RuntimePaths, host: &HostContext) -> Result<()> {
     let loaded = observe_systemd(paths, host)?.ok_or_else(|| {
         OperationError::new(ErrorCode::Unavailable, "New capture service was not loaded")
     })?;
-    if loaded.fragment != path || loaded.text != wanted || loaded.managed {
+    if !same_location(&loaded.fragment, &path) || loaded.text != wanted || loaded.managed {
         return Err(OperationError::new(
             ErrorCode::Identity,
             "Loaded capture service differs from the published owned definition",
@@ -748,4 +757,35 @@ pub fn stop_owned(paths: &RuntimePaths) -> Result<()> {
 }
 pub fn remove_owned(paths: &RuntimePaths) -> Result<()> {
     remove_owned_with(paths, &HostContext::discover()?)
+}
+
+#[cfg(test)]
+mod location_tests {
+    use super::*;
+
+    #[test]
+    fn units_reported_through_a_linked_home_are_at_the_local_location() {
+        let root = tempfile::tempdir().unwrap();
+        let units = root.path().join("var/home/user/.config/systemd/user");
+        fs::create_dir_all(&units).unwrap();
+        std::os::unix::fs::symlink("var/home", root.path().join("home")).unwrap();
+        let local = units.join(SYSTEMD_UNIT);
+        fs::write(&local, "[Service]\n").unwrap();
+        let reported = root
+            .path()
+            .join("home/user/.config/systemd/user")
+            .join(SYSTEMD_UNIT);
+        assert!(same_location(&local, &local));
+        assert!(same_location(&reported, &local));
+        assert!(!same_location(&units.join("other.service"), &local));
+        assert!(!same_location(
+            &root.path().join("missing").join(SYSTEMD_UNIT),
+            &local
+        ));
+        // A unit file that is itself a link elsewhere is not the local file.
+        let elsewhere = root.path().join("vendor");
+        fs::create_dir(&elsewhere).unwrap();
+        fs::write(elsewhere.join(SYSTEMD_UNIT), "[Service]\n").unwrap();
+        assert!(!same_location(&elsewhere.join(SYSTEMD_UNIT), &local));
+    }
 }
