@@ -24,6 +24,8 @@ struct FixtureBackend {
     events: mpsc::Receiver<BackendEvent>,
     activation: Option<mpsc::Receiver<Result<()>>>,
     shutdown: Option<mpsc::Receiver<std::result::Result<(), ShutdownError>>>,
+    /// A scripted removal outcome; without one the fixture refuses removal.
+    removal: std::sync::Arc<std::sync::Mutex<Option<Result<UninstallResult>>>>,
 }
 impl Backend for FixtureBackend {
     fn identity(&self) -> &Path {
@@ -52,10 +54,17 @@ impl Backend for FixtureBackend {
         })
     }
     fn prepare_removal(&mut self, _: &UninstallPlan, _: bool) -> Result<()> {
-        Err(OperationError::unavailable("fixture forbids removal"))
+        match *self.removal.lock().unwrap() {
+            Some(_) => Ok(()),
+            None => Err(OperationError::unavailable("fixture forbids removal")),
+        }
     }
     fn remove(&mut self, _: &UninstallPlan, _: bool) -> Result<UninstallResult> {
-        Err(OperationError::unavailable("fixture forbids removal"))
+        self.removal
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap_or_else(|| Err(OperationError::unavailable("fixture forbids removal")))
     }
 }
 struct Rig {
@@ -67,6 +76,7 @@ struct Rig {
     saved: HashMap<CommandId, CommandOutcome>,
     pump: Option<thread::JoinHandle<()>>,
     shutdown_finished: mpsc::Receiver<std::result::Result<(), ShutdownError>>,
+    removal: std::sync::Arc<std::sync::Mutex<Option<Result<UninstallResult>>>>,
 }
 impl Rig {
     fn new(sources: Value, matrix: Value, corrupt: Option<(&str, &str)>) -> Self {
@@ -89,6 +99,8 @@ impl Rig {
         let (incoming, events) = mpsc::channel();
         let (send, commands) = mpsc::channel();
         let identity = root.path().to_owned();
+        let removal = std::sync::Arc::default();
+        let scripted = std::sync::Arc::clone(&removal);
         let (handle, notifications) = RuntimeHandle::start_with(identity.clone(), move || {
             Ok(Box::new(FixtureBackend {
                 identity,
@@ -96,6 +108,7 @@ impl Rig {
                 events,
                 activation,
                 shutdown,
+                removal: scripted,
             }))
         })
         .unwrap();
@@ -126,6 +139,7 @@ impl Rig {
             saved: HashMap::new(),
             pump: Some(pump),
             shutdown_finished,
+            removal,
         };
         rig.wait(|s| s.revision > 0);
         rig
@@ -2433,4 +2447,171 @@ fn autostart_setup_meter_and_device_reports_reach_the_snapshot() {
         result: Ok(a.state.known().unwrap().clone()),
     });
     f.barrier("late completion ignored");
+}
+
+fn removal_plan(identity: PathBuf) -> std::sync::Arc<UninstallPlan> {
+    use openwave_runtime::installation::{InstallMethod, Installation};
+    std::sync::Arc::new(UninstallPlan {
+        installation: Installation {
+            method: InstallMethod::Manual,
+            snapshot: None,
+            canonical_identity: identity,
+            guidance: String::new(),
+            error: None,
+        },
+        actions: vec![],
+        warnings: vec![],
+        blockers: vec![],
+    })
+}
+fn outcome(success: bool) -> UninstallResult {
+    UninstallResult {
+        success,
+        removed: vec!["application".into()],
+        error: (!success).then(|| "a file is busy".into()),
+        guidance: if success {
+            String::new()
+        } else {
+            "retry later".into()
+        },
+        app_removed: success,
+    }
+}
+
+#[test]
+fn confirmed_removal_stops_then_reports_the_backend_outcome() {
+    // Success: the runtime stops and the command is applied.
+    let mut f = Rig::new(json!({}), json!({}), None);
+    *f.removal.lock().unwrap() = Some(Ok(outcome(true)));
+    let id = f.submit(AppCommand::ConfirmUninstall {
+        plan: removal_plan(f.root.path().to_owned()),
+        delete_settings: false,
+    });
+    assert!(matches!(f.result(id), CommandOutcome::Applied { .. }));
+    assert_eq!(f.handle.snapshot().lifecycle, Lifecycle::Stopped);
+
+    // An incomplete removal keeps the runtime frozen and names error and guidance.
+    for (scripted, expected) in [
+        (Ok(outcome(false)), "a file is busy\nretry later"),
+        (
+            Err(OperationError::unavailable("helper vanished")),
+            "helper vanished\nRemoval could not complete",
+        ),
+    ] {
+        let mut f = Rig::new(json!({}), json!({}), None);
+        *f.removal.lock().unwrap() = Some(scripted);
+        let id = f.submit(AppCommand::ConfirmUninstall {
+            plan: removal_plan(f.root.path().to_owned()),
+            delete_settings: true,
+        });
+        match f.result(id) {
+            CommandOutcome::Rejected(error) => {
+                assert!(error.message.starts_with(expected), "{}", error.message)
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        let snapshot = f.handle.snapshot();
+        assert_eq!(snapshot.lifecycle, Lifecycle::Frozen);
+        assert!(
+            snapshot
+                .errors
+                .iter()
+                .any(|issue| issue.target == "uninstall")
+        );
+    }
+}
+
+#[test]
+fn removal_is_not_attempted_when_the_workers_do_not_drain() {
+    let (failures, shutdown) = mpsc::channel();
+    let mut f = Rig::controlled(json!({}), json!({}), None, None, Some(shutdown));
+    *f.removal.lock().unwrap() = Some(Ok(outcome(true)));
+    failures
+        .send(Err(ShutdownError {
+            message: "worker stuck".into(),
+            issues: vec![],
+        }))
+        .unwrap();
+    let id = f.submit(AppCommand::ConfirmUninstall {
+        plan: removal_plan(f.root.path().to_owned()),
+        delete_settings: false,
+    });
+    assert!(matches!(f.result(id), CommandOutcome::Rejected(_)));
+    assert!(
+        f.removal.lock().unwrap().is_some(),
+        "remove was never called"
+    );
+    assert_eq!(f.handle.snapshot().lifecycle, Lifecycle::Frozen);
+    // Let the rig's own shutdown on drop finish.
+    let _ = failures.send(Ok(()));
+}
+
+#[test]
+fn source_edits_refuse_invalid_changes_and_mute_when_joining_a_live_group() {
+    let mut f = Rig::new(
+        json!({
+            "player": {"kind": "app", "name": "Player", "group": "", "muted": false},
+            "game": {"kind": "app", "name": "Game", "group": "Play", "muted": false},
+            "mic": {"kind": "device", "name": "Mic", "node_name": "alsa_input.mic", "muted": false}
+        }),
+        json!({}),
+        None,
+    );
+    let edit = |source: &str, changes: SourceEdit| AppCommand::EditSource {
+        source: sid(source),
+        changes,
+    };
+    for (command, message) in [
+        (
+            edit(
+                "player",
+                SourceEdit {
+                    name: Some(" ".into()),
+                    ..SourceEdit::default()
+                },
+            ),
+            "Source needs a name",
+        ),
+        (
+            edit(
+                "mic",
+                SourceEdit {
+                    match_app_names: Some(vec!["x".into()]),
+                    ..SourceEdit::default()
+                },
+            ),
+            "Capture sources cannot have application bindings",
+        ),
+        (
+            edit(
+                "player",
+                SourceEdit {
+                    node_name: Some("alsa_input.x".into()),
+                    ..SourceEdit::default()
+                },
+            ),
+            "Application sources cannot have capture bindings",
+        ),
+        (edit("ghost", SourceEdit::default()), "Unknown source"),
+    ] {
+        assert!(
+            rejected(&mut f, command).message.contains(message),
+            "{message}"
+        );
+    }
+    f.apply(edit(
+        "player",
+        SourceEdit {
+            group: Some(" Play ".into()),
+            catch_all: Some(true),
+            ..SourceEdit::default()
+        },
+    ));
+    let player = f.handle.snapshot().desired.sources[&sid("player")].clone();
+    assert_eq!(player.group, "Play");
+    assert!(
+        player.muted,
+        "joining a group with a live member mutes the newcomer"
+    );
+    assert_eq!(player.extra.get("catch_all"), Some(&json!(true)));
 }
