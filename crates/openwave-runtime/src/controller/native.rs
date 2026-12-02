@@ -622,14 +622,100 @@ mod tests {
                 .any(|event| matches!(event, BackendEvent::Status { .. })),
             "a new backend announces its service state"
         );
-        assert_eq!(
+        let token = CalibrationToken {
+            session: 1,
+            source: SourceId::new("mic").unwrap(),
+            node_name: "fixture".into(),
+            identity: NodeIdentity {
+                server_cookie: 1,
+                object_serial: "fixture".into(),
+            },
+            channels: 1,
+        };
+        let unit = UnitId {
+            profile: openwave_core::profiles::ProfileId::WaveXlr,
+            bus: 1,
+            address: 2,
+            incarnation: 0,
+        };
+        let binding = || crate::mixer::CaptureBinding {
+            epoch: 1,
+            owners: vec![],
+        };
+        // Audio and device work waits for setup; nothing is started for it.
+        for command in [
+            BackendCommand::Rescan,
+            BackendCommand::ResetDevice(unit),
+            BackendCommand::Device {
+                job: 1,
+                unit,
+                settings: vec![],
+            },
+            BackendCommand::CaptureMute {
+                node_name: "fixture".into(),
+                binding: binding(),
+                muted: true,
+            },
+            BackendCommand::MeterTargets(vec![]),
+            BackendCommand::RecordCalibration {
+                token: token.clone(),
+                seconds: 5,
+            },
+        ] {
+            assert_eq!(
+                backend.dispatch(command).unwrap_err().message,
+                tr("Complete setup and Continue before controlling audio or devices")
+            );
+        }
+        // Routing is remembered and a cancel is harmless while inactive.
+        backend
+            .dispatch(BackendCommand::Routing {
+                revision: 1,
+                desired: Arc::new(openwave_core::model::DesiredState::default()),
+                bindings: IndexMap::from([("fixture".to_owned(), binding())]),
+            })
+            .unwrap();
+        assert!(backend.desired.is_some());
+        backend
+            .dispatch(BackendCommand::CancelCalibration(token))
+            .unwrap();
+
+        // Autostart is edited in the private configuration and reported back.
+        for (job, enabled) in [(7, true), (8, false)] {
             backend
-                .dispatch(BackendCommand::Rescan)
-                .unwrap_err()
-                .message,
-            tr("Complete setup and Continue before controlling audio or devices")
-        );
+                .dispatch(BackendCommand::Autostart {
+                    job,
+                    enabled,
+                    hidden: true,
+                })
+                .unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let reported = loop {
+                match backend.next_event() {
+                    Some(BackendEvent::Autostart {
+                        job: Some(done),
+                        actual,
+                        error,
+                    }) if done == job => break (actual, error),
+                    Some(_) => {}
+                    None => {
+                        assert!(std::time::Instant::now() < deadline, "autostart deadline");
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                }
+            };
+            assert!(reported.1.is_none(), "{:?}", reported.1);
+            assert_eq!(
+                identity.join("config/autostart/openwave.desktop").exists(),
+                enabled
+            );
+        }
+
         backend.shutdown().unwrap();
+        assert_eq!(
+            backend.dispatch(BackendCommand::Activate).unwrap_err().code,
+            ErrorCode::Frozen
+        );
     }
 
     #[test]
