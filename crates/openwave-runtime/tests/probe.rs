@@ -362,3 +362,129 @@ fn reset_is_a_port_reset_not_a_vendor_transfer() {
         "a closed stdout is reported"
     );
 }
+
+#[test]
+fn commands_built_outside_the_cli_are_validated_again() {
+    let poke = |offset: Option<u16>, byte: Option<u8>, noop: bool| ProbeCommand::Poke {
+        offset,
+        byte,
+        noop,
+        yes: true,
+    };
+    for (command, message) in [
+        (
+            ProbeCommand::Dump {
+                wvalue: None,
+                len: 0,
+            },
+            "USB read length must be in 1..65535",
+        ),
+        (
+            ProbeCommand::Watch {
+                interval: Duration::ZERO,
+            },
+            "Watch interval must be positive",
+        ),
+        (
+            poke(Some(1), None, true),
+            "--noop excludes --offset and --byte",
+        ),
+        (
+            poke(None, Some(1), false),
+            "poke requires --offset and --byte, or --noop",
+        ),
+        (
+            poke(Some(200), Some(1), false),
+            "poke offset is outside the selected profile config, or byte is missing",
+        ),
+    ] {
+        assert_eq!(
+            command.validate(ProfileId::WaveXlr).unwrap_err().message,
+            message
+        );
+        let mut device = Device::new();
+        assert!(run(&mut device, command, "y\n").0.is_err());
+        assert_eq!(device.reads, 0, "refused before any transfer");
+    }
+}
+
+#[test]
+fn dump_reports_each_failed_block_and_returns_the_first_error() {
+    let mut device = Device::new();
+    device.fail_read = true;
+    let (result, output) = run(
+        &mut device,
+        ProbeCommand::Dump {
+            wvalue: None,
+            len: 64,
+        },
+        "",
+    );
+    assert_eq!(result.unwrap_err().message, "fixture transfer failed");
+    assert_eq!(
+        output.matches("fixture transfer failed").count(),
+        3,
+        "{output}"
+    );
+    // An explicit selector reads only that block.
+    let (result, _) = run(
+        &mut device,
+        ProbeCommand::Dump {
+            wvalue: Some(0x0004),
+            len: 64,
+        },
+        "",
+    );
+    assert!(result.is_err());
+    assert_eq!(device.reads, 4);
+}
+
+static WATCH_CANCEL: AtomicBool = AtomicBool::new(false);
+/// A unit whose config changes once while watched, then the user stops.
+struct Watched {
+    config: Vec<u8>,
+    reads: usize,
+}
+impl ProbeDevice for Watched {
+    fn profile(&self) -> ProfileId {
+        ProfileId::Wave3
+    }
+    fn read_raw(&mut self, _: u16, buffer: &mut [u8]) -> Result<usize> {
+        self.reads += 1;
+        if self.reads == 2 {
+            self.config[3] = 0x7f;
+        }
+        if self.reads == 3 {
+            WATCH_CANCEL.store(true, std::sync::atomic::Ordering::Release);
+        }
+        let count = self.config.len().min(buffer.len());
+        buffer[..count].copy_from_slice(&self.config[..count]);
+        Ok(count)
+    }
+    fn write_config(&mut self, _: &[u8]) -> Result<()> {
+        panic!("watching never writes")
+    }
+}
+
+#[test]
+fn watch_prints_each_changed_offset_until_cancelled() {
+    let mut device = Watched {
+        config: vec![0; 16],
+        reads: 0,
+    };
+    let mut output = Vec::new();
+    execute(
+        &mut device,
+        &ProbeCommand::Watch {
+            interval: Duration::from_millis(5),
+        },
+        &mut Cursor::new(""),
+        &mut output,
+        &WATCH_CANCEL,
+    )
+    .unwrap();
+    let output = String::from_utf8(output).unwrap();
+    assert!(output.starts_with("config: 16 bytes"), "{output}");
+    assert!(output.contains("off  3: 00 -> 7f"), "{output}");
+    assert_eq!(output.matches(" -> ").count(), 1, "only the changed byte");
+}
