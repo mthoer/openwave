@@ -629,22 +629,23 @@ pub(super) fn remove_legacy_service(
         }
         let fragment = PathBuf::from(&values["FragmentPath"]);
         let local = host.config_home.join("systemd/user/openwave.service");
-        if fragment != local
-            || recovery::managed_path(&fragment)?
+        if !service::same_location(&fragment, &local)
+            || recovery::managed_path(&local)?
             || host.commands.package_owner(&[fragment.clone()])?.is_some()
         {
             return Ok(());
         }
         // Revalidate effective identity immediately before disabling the unit.
         legacy_service(snapshot, host, false)?;
-        let text = service::read_optional(&fragment)?
+        // The same file, reached without the links above the home directory.
+        let text = service::read_optional(&local)?
             .ok_or_else(|| error("Legacy service fragment disappeared"))?;
         host.command(
             "systemctl",
             &["--user", "disable", service::SYSTEMD_UNIT],
             Duration::from_secs(30),
         )?;
-        recovery::remove_unchanged(&fragment, text.as_bytes())?;
+        recovery::remove_unchanged(&local, text.as_bytes())?;
         host.command(
             "systemctl",
             &["--user", "daemon-reload"],
@@ -1021,6 +1022,30 @@ mod legacy_service_tests {
         remove_legacy_service(&legacy.snapshot, &legacy.host).unwrap();
         assert!(!legacy.local_unit().exists());
         assert!(legacy.manager.ran("disable") && legacy.manager.ran("daemon-reload"));
+
+        // systemd may report the unit through a link above the home directory.
+        let linked = Legacy::new(systemd());
+        let start = format!("ExecStart={}", linked.daemon());
+        let alias = linked.root.path().with_extension("alias");
+        symlink(linked.root.path(), &alias).unwrap();
+        let reported = alias.join(
+            linked
+                .local_unit()
+                .strip_prefix(linked.root.path())
+                .unwrap(),
+        );
+        linked.unit(&linked.local_unit(), &start, "active");
+        {
+            let mut show = linked.manager.show.lock().unwrap();
+            *show = show.replace(
+                &format!("FragmentPath={}", linked.local_unit().display()),
+                &format!("FragmentPath={}", reported.display()),
+            );
+        }
+        let removed = remove_legacy_service(&linked.snapshot, &linked.host);
+        fs::remove_file(&alias).unwrap();
+        removed.unwrap();
+        assert!(!linked.local_unit().exists(), "the local unit is removed");
 
         let packaged = Legacy::new(Manager {
             owned_by_package: true,
