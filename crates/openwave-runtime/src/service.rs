@@ -76,10 +76,7 @@ impl HostContext {
             .ok_or_else(|| {
                 OperationError::new(ErrorCode::Unavailable, "Cannot resolve current login UID")
             })?;
-        let home = std::env::var_os("HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .ok_or_else(|| OperationError::new(ErrorCode::Unavailable, "HOME is unavailable"))?;
+        let home = paths::home_dir()?;
         Ok(Self {
             config_home: paths::xdg_config_home()?,
             data_home: paths::xdg_data_home()?,
