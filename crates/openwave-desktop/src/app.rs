@@ -407,7 +407,6 @@ impl AppUi {
         if let Some(connection) = application.dbus_connection() {
             let open = Rc::downgrade(&ui);
             let toggle = Rc::downgrade(&ui);
-            let switch = Rc::downgrade(&ui);
             let quit = Rc::downgrade(&ui);
             let host = Rc::downgrade(&ui);
             match Tray::new(
@@ -424,11 +423,7 @@ impl AppUi {
                             ui.submit_command(AppCommand::ToggleDeviceMute { unit });
                         }
                     }),
-                    switch_output: Rc::new(move || {
-                        if let Some(ui) = switch.upgrade() {
-                            ui.submit_command(AppCommand::SwitchOutput { side: None });
-                        }
-                    }),
+                    submit: ui.submit.clone(),
                     quit: Rc::new(move || {
                         if let Some(ui) = quit.upgrade() {
                             ui.request_quit();

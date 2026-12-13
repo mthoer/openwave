@@ -93,19 +93,17 @@ impl OutputSwitchButton {
         for side in [OutputSide::Headset, OutputSide::Speakers] {
             let (weak, submit) = (Rc::downgrade(&this), submit.clone());
             this.picker(side).row.connect_selected_notify(move |row| {
-                let Some(this) = weak.upgrade() else {
-                    return;
-                };
-                if this.updating.get() {
-                    return;
-                }
-                let Some(name) = this
-                    .picker(side)
-                    .entries
-                    .borrow()
-                    .get(row.selected() as usize)
-                    .map(|(name, _)| name.clone())
-                else {
+                // Selections made while rendering are not choices.
+                let chosen = weak
+                    .upgrade()
+                    .filter(|this| !this.updating.get())
+                    .and_then(|this| {
+                        let entries = this.picker(side).entries.borrow();
+                        entries
+                            .get(row.selected() as usize)
+                            .map(|(name, _)| name.clone())
+                    });
+                let Some(name) = chosen else {
                     return;
                 };
                 let mut changes = PreferencesEdit::default();
@@ -205,15 +203,15 @@ impl OutputSwitchButton {
             picker.row.set_model(Some(&gtk::StringList::new(&titles)));
             *picker.entries.borrow_mut() = entries;
         }
-        if let Some(index) = picker
+        // The current choice is always listed, if only as unavailable.
+        let index = picker
             .entries
             .borrow()
             .iter()
             .position(|(name, _)| name == current)
-        {
-            if picker.row.selected() != index as u32 {
-                picker.row.set_selected(index as u32);
-            }
+            .unwrap_or_default() as u32;
+        if picker.row.selected() != index {
+            picker.row.set_selected(index);
         }
         self.updating.set(false);
     }

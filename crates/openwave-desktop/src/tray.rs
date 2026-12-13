@@ -74,7 +74,8 @@ type Properties = BTreeMap<String, Variant>;
 pub struct TrayCallbacks {
     pub open: Rc<dyn Fn()>,
     pub toggle_mute: Rc<dyn Fn(UnitId)>,
-    pub switch_output: Rc<dyn Fn()>,
+    /// Runs commands such as the output switch through the app's controller.
+    pub submit: crate::Submit,
     pub quit: Rc<dyn Fn()>,
     pub host_changed: Rc<dyn Fn(bool)>,
 }
@@ -674,8 +675,12 @@ impl Inner {
             }
             SWITCH_OUTPUT => {
                 if self.state.borrow().output_enabled {
-                    let callback = self.callbacks.switch_output.clone();
-                    glib::idle_add_local_once(move || callback());
+                    let submit = self.callbacks.submit.clone();
+                    glib::idle_add_local_once(move || {
+                        submit(openwave_runtime::controller::AppCommand::SwitchOutput {
+                            side: None,
+                        })
+                    });
                 }
             }
             4 => {
@@ -1187,7 +1192,13 @@ mod tests {
             TrayCallbacks {
                 open: Rc::new(move || o.set(o.get() + 1)),
                 toggle_mute: Rc::new(move |_| t.set(t.get() + 1)),
-                switch_output: Rc::new(move || s.set(s.get() + 1)),
+                submit: Rc::new(move |command| {
+                    assert!(matches!(
+                        command,
+                        openwave_runtime::controller::AppCommand::SwitchOutput { side: None }
+                    ));
+                    s.set(s.get() + 1)
+                }),
                 quit: Rc::new(move || q.set(q.get() + 1)),
                 host_changed: Rc::new(move |active| {
                     if active {
