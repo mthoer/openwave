@@ -602,6 +602,10 @@ pub struct Preferences {
     pub tray_icon_color: String,
     /// Lets the capture daemon USB-reset an unmuted unit stuck in digital silence.
     pub usb_reset_on_silence: bool,
+    /// Headset side of the output switch: `auto` (the Wave's jack) or a sink name.
+    pub headset_output: String,
+    /// Speaker side of the output switch: a sink name, empty until one is picked.
+    pub speaker_output: String,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -615,6 +619,8 @@ impl Default for Preferences {
             gain_locked: false,
             tray_icon_color: "white".into(),
             usb_reset_on_silence: false,
+            headset_output: "auto".into(),
+            speaker_output: String::new(),
             extra: Map::new(),
         }
     }
@@ -645,6 +651,16 @@ impl Preferences {
                 "Tray icon color must be white or black",
             ));
         }
+        prefs.headset_output = take_string(&mut map, "headset_output", "auto")?;
+        prefs.speaker_output = take_string(&mut map, "speaker_output", "")?;
+        crate::output_switch::validate_choice(
+            crate::output_switch::OutputSide::Headset,
+            &prefs.headset_output,
+        )?;
+        crate::output_switch::validate_choice(
+            crate::output_switch::OutputSide::Speakers,
+            &prefs.speaker_output,
+        )?;
         if let Some(value) = map.remove("offered_capture_nodes") {
             prefs.offered_capture_nodes = serde_json::from_value(value)?;
         }
@@ -660,6 +676,8 @@ pub struct PreferencesEdit {
     pub offered_capture_nodes: Option<Vec<String>>,
     pub tray_icon_color: Option<String>,
     pub usb_reset_on_silence: Option<bool>,
+    pub headset_output: Option<String>,
+    pub speaker_output: Option<String>,
 }
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DesiredState {

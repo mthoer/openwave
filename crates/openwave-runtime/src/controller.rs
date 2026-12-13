@@ -2,12 +2,12 @@ use crate::uninstall::UninstallPlan;
 use crate::{
     calibration::CalibrationEvent,
     meter::{MeterEvent, MeterTarget},
-    mixer::{CaptureBinding, MixerObservation},
+    mixer::{CaptureBinding, DefaultOutputRequest, MixerObservation},
     uninstall::UninstallResult,
 };
 use async_channel::{Receiver, Sender};
 use indexmap::IndexMap;
-use openwave_core::{effects::FxSettings, model::*, scenes::SceneId};
+use openwave_core::{effects::FxSettings, model::*, output_switch::OutputSide, scenes::SceneId};
 use std::{
     future::{Future, poll_fn},
     path::{Path, PathBuf},
@@ -126,6 +126,11 @@ pub enum AppCommand {
         bus: u8,
         address: u8,
         only_if_unmuted: bool,
+    },
+    /// Move the desktop default output to the headset or the speakers;
+    /// `None` flips to whichever side is not active.
+    SwitchOutput {
+        side: Option<OutputSide>,
     },
     SetGainLock {
         locked: bool,
@@ -372,6 +377,7 @@ pub enum BackendCommand {
     },
     Rescan,
     ResetDevice(UnitId),
+    DefaultOutput(DefaultOutputRequest),
     Activate,
 }
 

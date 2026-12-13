@@ -5,7 +5,10 @@ use crate::{
     i18n::{tr, trf},
     icons::Icons,
     tray::{Tray, TrayCallbacks},
-    ui::{dialogs, matrix::MatrixView, sidebar::Sidebar, uninstall::UninstallDialog},
+    ui::{
+        dialogs, matrix::MatrixView, output_switch::OutputSwitchButton, sidebar::Sidebar,
+        uninstall::UninstallDialog,
+    },
 };
 use adw::prelude::*;
 use openwave_core::model::*;
@@ -143,6 +146,7 @@ struct AppUi {
     warning: gtk::MenuButton,
     warning_text: gtk::Label,
     scene_button: gtk::MenuButton,
+    output_switch: Rc<OutputSwitchButton>,
     status: gtk::Label,
     submit: Submit,
     registry: RefCell<Option<ActionRegistry>>,
@@ -228,6 +232,8 @@ impl AppUi {
             header.pack_start(&warning);
             let scene_button = gtk::MenuButton::builder().label(tr("Scenes")).build();
             header.pack_start(&scene_button);
+            let output_switch = OutputSwitchButton::new(submit.clone());
+            header.pack_start(&output_switch.widget);
             let menu_button = gtk::MenuButton::builder()
                 .icon_name("open-menu-symbolic")
                 .menu_model(&application_menu())
@@ -293,6 +299,7 @@ impl AppUi {
                 warning,
                 warning_text,
                 scene_button,
+                output_switch,
                 status,
                 submit,
                 registry: RefCell::new(None),
@@ -400,6 +407,7 @@ impl AppUi {
         if let Some(connection) = application.dbus_connection() {
             let open = Rc::downgrade(&ui);
             let toggle = Rc::downgrade(&ui);
+            let switch = Rc::downgrade(&ui);
             let quit = Rc::downgrade(&ui);
             let host = Rc::downgrade(&ui);
             match Tray::new(
@@ -414,6 +422,11 @@ impl AppUi {
                     toggle_mute: Rc::new(move |unit| {
                         if let Some(ui) = toggle.upgrade() {
                             ui.submit_command(AppCommand::ToggleDeviceMute { unit });
+                        }
+                    }),
+                    switch_output: Rc::new(move || {
+                        if let Some(ui) = switch.upgrade() {
+                            ui.submit_command(AppCommand::SwitchOutput { side: None });
                         }
                     }),
                     quit: Rc::new(move || {
@@ -913,6 +926,8 @@ impl AppUi {
         let shown = active || std::env::var_os("OPENWAVE_SNAPSHOT").is_some();
         matrix.widget.set_sensitive(shown);
         sidebar.widget.set_sensitive(active);
+        self.output_switch.render(&snapshot);
+        self.output_switch.widget.set_sensitive(active);
         let subtitle = snapshot
             .selected_unit
             .and_then(|id| snapshot.units.iter().find(|unit| unit.id == id))

@@ -495,6 +495,9 @@ impl Backend for NativeBackend {
                 .send(HostCommand::Setup { job, mixes })?,
             BackendCommand::Rescan => self.active()?.devices.rescan()?,
             BackendCommand::ResetDevice(unit) => self.active()?.devices.reset(unit)?,
+            BackendCommand::DefaultOutput(request) => {
+                self.active()?.mixer.set_default_output(request)?
+            }
             BackendCommand::Activate => self.activate()?,
         }
         Ok(())
@@ -646,6 +649,10 @@ mod tests {
         for command in [
             BackendCommand::Rescan,
             BackendCommand::ResetDevice(unit),
+            BackendCommand::DefaultOutput(crate::mixer::DefaultOutputRequest {
+                sink: "fixture".into(),
+                analog_card: None,
+            }),
             BackendCommand::Device {
                 job: 1,
                 unit,
@@ -1329,6 +1336,15 @@ mod tests {
             };
             // Release before NativeBackend's panic cleanup attempts its drain.
             let _release_before_backend_drop = Release(release.clone());
+            // A live mixer takes a default-output switch for its next pass.
+            backend
+                .dispatch(BackendCommand::DefaultOutput(
+                    crate::mixer::DefaultOutputRequest {
+                        sink: "fixture".into(),
+                        analog_card: None,
+                    },
+                ))
+                .unwrap();
             let mut sticky = Vec::new();
             for attempt in 0..2 {
                 let start = Instant::now();

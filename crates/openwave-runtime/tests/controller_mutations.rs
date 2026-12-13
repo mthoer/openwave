@@ -2615,3 +2615,127 @@ fn source_edits_refuse_invalid_changes_and_mute_when_joining_a_live_group() {
     );
     assert_eq!(player.extra.get("catch_all"), Some(&json!(true)));
 }
+
+fn output(name: &str, wave: bool, profile: &str) -> OutputSnapshot {
+    OutputSnapshot {
+        identity: NodeIdentity {
+            server_cookie: 1,
+            object_serial: name.into(),
+        },
+        node_id: 1,
+        node_name: name.into(),
+        name: name.into(),
+        priority: 0,
+        is_wave: wave,
+        properties: serde_json::from_value(json!({
+            "device.profile.name": profile,
+            "device.name": format!("card_{name}"),
+        }))
+        .unwrap(),
+    }
+}
+fn default_outputs(f: &Rig) -> Vec<openwave_runtime::mixer::DefaultOutputRequest> {
+    f.drain()
+        .into_iter()
+        .filter_map(|command| match command {
+            BackendCommand::DefaultOutput(request) => Some(request),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn output_switch_flips_the_default_and_moves_a_digital_wave_to_analog() {
+    let mut f = Rig::new(json!({}), json!({}), None);
+    let observe = |f: &Rig, outputs: Vec<OutputSnapshot>, default: &str| {
+        let label = format!("{} outputs, default {default}", outputs.len());
+        f.incoming
+            .send(BackendEvent::Graph(MixerObservation {
+                observation: Observation::Known(()),
+                captures: vec![],
+                streams: vec![],
+                outputs,
+                default_sink: Some(default.into()),
+                meter_targets: vec![],
+                mix_identities: IndexMap::new(),
+                errors: vec![],
+                silent_sources: HashMap::new(),
+                revision: f.handle.snapshot().revision,
+            }))
+            .unwrap();
+        f.barrier(&label);
+    };
+    let wave = output("wave.analog-stereo", true, "analog-stereo");
+    let speakers = output("g560.analog-stereo", false, "analog-stereo");
+    observe(
+        &f,
+        vec![wave.clone(), speakers.clone()],
+        "wave.analog-stereo",
+    );
+
+    // Without chosen speakers there is nowhere to flip to.
+    let id = f.submit(AppCommand::SwitchOutput { side: None });
+    assert!(matches!(f.result(id), CommandOutcome::Rejected(_)));
+    let id = f.submit(AppCommand::SwitchOutput {
+        side: Some(openwave_core::output_switch::OutputSide::Speakers),
+    });
+    assert!(matches!(f.result(id), CommandOutcome::Rejected(_)));
+    assert!(default_outputs(&f).is_empty());
+
+    // Choices are validated, saved and shown.
+    for (headset, speaker) in [(Some(""), None), (None, Some("openwave_chat_mix"))] {
+        let id = f.submit(AppCommand::SetPreferences {
+            changes: PreferencesEdit {
+                headset_output: headset.map(String::from),
+                speaker_output: speaker.map(String::from),
+                ..PreferencesEdit::default()
+            },
+        });
+        assert!(matches!(f.result(id), CommandOutcome::Rejected(_)));
+    }
+    f.apply(AppCommand::SetPreferences {
+        changes: PreferencesEdit {
+            headset_output: Some("auto".into()),
+            speaker_output: Some(speakers.node_name.clone()),
+            ..PreferencesEdit::default()
+        },
+    });
+    assert_eq!(
+        f.handle.snapshot().preferences.speaker_output,
+        speakers.node_name
+    );
+
+    // From the headset a toggle goes to the speakers, as-is.
+    f.apply(AppCommand::SwitchOutput { side: None });
+    assert_eq!(
+        default_outputs(&f),
+        [openwave_runtime::mixer::DefaultOutputRequest {
+            sink: speakers.node_name.clone(),
+            analog_card: None,
+        }]
+    );
+
+    // Back to a Wave the desktop left on digital: its card goes analog first.
+    let digital = output("wave.iec958-stereo", true, "iec958-stereo");
+    observe(
+        &f,
+        vec![digital.clone(), speakers.clone()],
+        "g560.analog-stereo",
+    );
+    f.apply(AppCommand::SwitchOutput { side: None });
+    assert_eq!(
+        default_outputs(&f),
+        [openwave_runtime::mixer::DefaultOutputRequest {
+            sink: digital.node_name.clone(),
+            analog_card: Some("card_wave.iec958-stereo".into()),
+        }]
+    );
+
+    // A side that is unplugged is refused by name.
+    observe(&f, vec![speakers.clone()], "g560.analog-stereo");
+    let id = f.submit(AppCommand::SwitchOutput {
+        side: Some(openwave_core::output_switch::OutputSide::Headset),
+    });
+    assert!(matches!(f.result(id), CommandOutcome::Rejected(_)));
+    assert!(default_outputs(&f).is_empty());
+}

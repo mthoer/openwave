@@ -322,6 +322,18 @@ msgid "{count} other connected devices are muted"
 msgstr "{count} weitere verbundene Geräte sind stummgeschaltet"
 
 #: crates/openwave-desktop/src/tray.rs
+msgid "Switch to headset"
+msgstr "Auf Headset umschalten"
+
+#: crates/openwave-desktop/src/tray.rs
+msgid "Switch to speakers"
+msgstr "Auf Lautsprecher umschalten"
+
+#: crates/openwave-desktop/src/tray.rs
+msgid "Switch output (choose speakers in OpenWave)"
+msgstr "Ausgabe umschalten (Lautsprecher in OpenWave wählen)"
+
+#: crates/openwave-desktop/src/tray.rs
 msgid "Open OpenWave"
 msgstr "OpenWave öffnen"
 
@@ -440,6 +452,7 @@ msgid "Mic"
 msgstr "Mikro"
 
 #: crates/openwave-desktop/src/ui/dialogs.rs
+#: crates/openwave-desktop/src/ui/output_switch.rs
 msgid "Speakers"
 msgstr "Lautsprecher"
 
@@ -775,6 +788,7 @@ msgid "Every source is at zero or muted for this mix. Raise a slider in this col
 msgstr "Alle Quellen stehen für diesen Mix auf null oder sind stumm. Ziehen Sie einen Fader dieses Mixes hoch."
 
 #: crates/openwave-desktop/src/ui/matrix.rs
+#: crates/openwave-desktop/src/ui/output_switch.rs
 msgid "Automatic — {output}"
 msgstr "Automatisch — {output}"
 
@@ -783,6 +797,7 @@ msgid "Automatic"
 msgstr "Automatisch"
 
 #: crates/openwave-desktop/src/ui/matrix.rs
+#: crates/openwave-desktop/src/ui/output_switch.rs
 msgid "{output} (unavailable)"
 msgstr "{output} (nicht verfügbar)"
 
@@ -809,6 +824,38 @@ msgstr "Aufnahme"
 #: crates/openwave-desktop/src/ui/mixes.rs
 msgid "Send to OBS or a recorder"
 msgstr "An OBS oder einen Rekorder"
+
+#: crates/openwave-desktop/src/ui/output_switch.rs
+msgid "Headset"
+msgstr "Headset"
+
+#: crates/openwave-desktop/src/ui/output_switch.rs
+msgid "Choose headset and speakers"
+msgstr "Headset und Lautsprecher wählen"
+
+#: crates/openwave-desktop/src/ui/output_switch.rs
+msgid "The switch moves the system output that games, browsers and players use. Mix outputs stay as they are."
+msgstr "Der Schalter wechselt die Systemausgabe, die Spiele, Browser und Player nutzen. Die Ausgänge der Mixe bleiben unverändert."
+
+#: crates/openwave-desktop/src/ui/output_switch.rs
+msgid "Other output"
+msgstr "Andere Ausgabe"
+
+#: crates/openwave-desktop/src/ui/output_switch.rs
+msgid "Switch the system output to {output}"
+msgstr "Systemausgabe auf {output} umschalten"
+
+#: crates/openwave-desktop/src/ui/output_switch.rs
+msgid "Choose the speakers in the menu next to this button"
+msgstr "Lautsprecher im Menü neben diesem Knopf wählen"
+
+#: crates/openwave-desktop/src/ui/output_switch.rs
+msgid "Automatic (Wave headphone jack)"
+msgstr "Automatisch (Kopfhörerbuchse der Wave)"
+
+#: crates/openwave-desktop/src/ui/output_switch.rs
+msgid "Not chosen"
+msgstr "Nicht gewählt"
 
 #: crates/openwave-desktop/src/ui/sidebar.rs
 msgid "Device"
@@ -1053,6 +1100,18 @@ msgstr "Sandbox: Einrichtung des Hosts und Verwaltung des Aufnahmedienstes sind 
 #: crates/openwave-runtime/src/controller/native.rs
 msgid "Complete setup and Continue before controlling audio or devices"
 msgstr "Schließen Sie die Einrichtung ab und klicken Sie auf „Weiter“, bevor Sie Audio oder Geräte steuern"
+
+#: crates/openwave-runtime/src/controller/state/mutations.rs
+msgid "Pick the speakers for the output switch first"
+msgstr "Zuerst die Lautsprecher für den Ausgabeschalter wählen"
+
+#: crates/openwave-runtime/src/controller/state/mutations.rs
+msgid "The headset output is not connected"
+msgstr "Der Headset-Ausgang ist nicht angeschlossen"
+
+#: crates/openwave-runtime/src/controller/state/mutations.rs
+msgid "The speaker output is not connected"
+msgstr "Der Lautsprecher-Ausgang ist nicht angeschlossen"
 
 #: crates/openwave-runtime/src/service.rs
 msgid "Capture service is not installed"
