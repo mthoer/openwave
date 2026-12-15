@@ -124,6 +124,17 @@ fn malformed_preferences_fail_instead_of_becoming_truthy() {
     assert!(Preferences::from_value(json!({"maximized":"false"})).is_err());
     assert!(Preferences::from_value(json!({"gain_locked":1})).is_err());
     assert!(Preferences::from_value(json!({"offered_capture_nodes":[1]})).is_err());
+    // The output switch keeps auto/empty or a real sink, never an OpenWave mix.
+    assert!(Preferences::from_value(json!({"headset_output":""})).is_err());
+    assert!(Preferences::from_value(json!({"speaker_output":"openwave_chat_mix"})).is_err());
+    let switch = Preferences::from_value(json!({"speaker_output":"g560"})).unwrap();
+    assert_eq!(
+        (
+            switch.headset_output.as_str(),
+            switch.speaker_output.as_str()
+        ),
+        ("auto", "g560")
+    );
     let prefs =
         Preferences::from_value(json!({"width":1,"height":100,"extension":{"keep":true}})).unwrap();
     assert_eq!((prefs.width, prefs.height), (820, 480));

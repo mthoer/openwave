@@ -8,6 +8,7 @@ use indexmap::IndexMap;
 use openwave_core::{
     effects,
     model::*,
+    output_switch,
     routing::{self, NormalizedMatcher, NormalizedStream, OutputDecision},
 };
 use serde_json::{Map, Value, json};
@@ -526,6 +527,75 @@ pub trait GraphBackend: Send {
         description: Option<&str>,
     ) -> Result<Box<dyn RoutingChild>>;
     fn spawn_filter(&mut self, config: &Path) -> Result<Box<dyn RoutingChild>>;
+    /// Make `request.sink` the desktop default output, first moving its card to
+    /// the analog profile when asked. Returns the sink that became the default.
+    fn set_default_output(&mut self, request: &DefaultOutputRequest) -> Result<String> {
+        let _ = request;
+        Err(OperationError::new(
+            ErrorCode::Unsupported,
+            "This audio backend cannot change the default output",
+        ))
+    }
+}
+
+/// One flip of the headset/speaker switch, applied on the next full pass.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DefaultOutputRequest {
+    pub sink: String,
+    /// The card to move to its analog profile before the switch.
+    pub analog_card: Option<String>,
+}
+
+/// The commands that apply `request`, given `pactl --format=json list cards`.
+/// A card already analog, or one without a matching analog profile, keeps its
+/// profile; the default is then the requested sink itself.
+pub fn default_output_commands(
+    request: &DefaultOutputRequest,
+    cards: &Value,
+) -> Result<(String, Vec<(&'static str, Vec<String>)>)> {
+    let mut commands = Vec::new();
+    let mut sink = request.sink.clone();
+    if let Some(name) = &request.analog_card {
+        let card = cards
+            .as_array()
+            .and_then(|cards| {
+                cards
+                    .iter()
+                    .find(|card| card.get("name").and_then(Value::as_str) == Some(name))
+            })
+            .ok_or_else(|| unavailable(format!("Audio card {name} is gone")))?;
+        let active = card
+            .get("active_profile")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let available: Vec<String> = card
+            .get("profiles")
+            .and_then(Value::as_object)
+            .map(|profiles| profiles.keys().cloned().collect())
+            .unwrap_or_default();
+        if let Some(profile) = output_switch::analog_card_profile(active, &available) {
+            sink = output_switch::analog_sink_name(&request.sink)
+                .ok_or_else(|| OperationError::invalid("Sink name has no profile suffix"))?;
+            commands.push((
+                "pactl",
+                vec!["set-card-profile".into(), name.clone(), profile],
+            ));
+        }
+    }
+    // Written as metadata, not `pactl set-default-sink`: after a profile change
+    // the analog sink appears a moment later and the session manager then follows.
+    commands.push((
+        "pw-metadata",
+        vec![
+            "-n".into(),
+            "default".into(),
+            "0".into(),
+            "default.configured.audio.sink".into(),
+            json!({ "name": sink }).to_string(),
+            "Spa:String:JSON".into(),
+        ],
+    ));
+    Ok((sink, commands))
 }
 
 pub struct SubprocessPipeWire {
@@ -714,6 +784,23 @@ impl GraphBackend for SubprocessPipeWire {
             Stdio::null(),
         )?))
     }
+    // LCOV_EXCL_START: runs pactl and pw-metadata against the live session
+    fn set_default_output(&mut self, request: &DefaultOutputRequest) -> Result<String> {
+        let cards = if request.analog_card.is_some() {
+            self.json(
+                "pactl",
+                &["--format=json".into(), "list".into(), "cards".into()],
+            )?
+        } else {
+            Value::Null
+        };
+        let (sink, commands) = default_output_commands(request, &cards)?;
+        for (program, args) in commands {
+            self.command(program, &args)?;
+        }
+        Ok(sink)
+    }
+    // LCOV_EXCL_STOP
 }
 
 #[derive(Clone)]
@@ -728,6 +815,7 @@ struct Control {
     desired: Option<Arc<DesiredState>>,
     bindings: IndexMap<String, CaptureBinding>,
     capture_requests: IndexMap<String, CaptureMuteRequest>,
+    default_request: Option<DefaultOutputRequest>,
     wake: bool,
     stopped: bool,
 }
@@ -866,6 +954,22 @@ impl Mixer {
         self.shared.wake.notify_one();
         Ok(())
     }
+    /// Queue a default-output switch for the next full pass; a newer flip
+    /// replaces one not yet applied.
+    pub fn set_default_output(&self, request: DefaultOutputRequest) -> Result<()> {
+        let mut control = self
+            .shared
+            .control
+            .lock()
+            .map_err(|_| unavailable("Mixer control lock poisoned"))?;
+        if control.stopped {
+            return Err(OperationError::new(ErrorCode::Frozen, "Mixer stopped"));
+        }
+        control.default_request = Some(request);
+        control.wake = true;
+        self.shared.wake.notify_one();
+        Ok(())
+    }
     /// Drain the worker once, retaining its exact graph ownership until cleanup succeeds.
     /// Retries run on this caller; callers must keep shutdown off the UI thread.
     /// A worker panic remains an error even if a later attempt cleans its remnants.
@@ -878,6 +982,7 @@ impl Mixer {
             });
             control.stopped = true;
             control.capture_requests.clear();
+            control.default_request = None;
             self.shared.wake.notify_one();
         }
         let outcome = if let Some(thread) = self.thread.take() {
@@ -1050,10 +1155,11 @@ impl Reconciler {
                     break;
                 }
                 let woken = std::mem::take(&mut control.wake);
-                let pending = control
-                    .capture_requests
-                    .values()
-                    .any(|request| request.written.is_none());
+                let pending = control.default_request.is_some()
+                    || control
+                        .capture_requests
+                        .values()
+                        .any(|request| request.written.is_none());
                 let update = control
                     .desired
                     .as_ref()
@@ -1244,6 +1350,9 @@ impl Reconciler {
                 }
             }
         };
+        if reconciled.is_some() && self.discovery_error.is_none() {
+            self.sync_default_output(&mut graph, &mut errors);
+        }
         if let Some(error) = self.discovery_error.take() {
             let mut observation = self.last.clone();
             observation.observation = Observation::Unknown(error.clone());
@@ -1449,6 +1558,23 @@ impl Reconciler {
             },
         );
         Ok(false)
+    }
+    fn sync_default_output(&mut self, graph: &mut GraphSnapshot, errors: &mut Vec<OperationIssue>) {
+        let Some(request) = self
+            .shared
+            .control
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .default_request
+            .take()
+        else {
+            return;
+        };
+        match self.backend.set_default_output(&request) {
+            // Shown at once; the next sample confirms what the session manager chose.
+            Ok(sink) => graph.default_sink = Some(sink),
+            Err(error) => errors.push(issue("default output", error)),
+        }
     }
     fn sync_capture_mutes(
         &mut self,

@@ -5,6 +5,7 @@ use glib::{
 };
 use openwave_core::{
     model::{AppSnapshot, MixId, OperationError, Result, SourceId},
+    output_switch::OutputSide,
     routing::source_groups,
     scenes::SceneId,
 };
@@ -46,6 +47,7 @@ impl ActionRegistry {
             ("delete-scene", String::static_variant_type()),
             ("toggle-fx", <(String, String)>::static_variant_type()),
             ("reset-device", <(u32, u32, bool)>::static_variant_type()),
+            ("switch-output", String::static_variant_type()),
         ] {
             let action = gio::SimpleAction::new(name, Some(&signature));
             let runtime = handle.clone();
@@ -212,6 +214,9 @@ fn command(name: &str, value: &Variant) -> Result<AppCommand> {
                 only_if_unmuted,
             }
         }
+        "switch-output" => AppCommand::SwitchOutput {
+            side: OutputSide::parse(&parameter::<String>(value)?)?,
+        },
         _ => return Err(OperationError::invalid("Unknown remote action")),
     })
 }
@@ -234,6 +239,22 @@ mod tests {
         assert!(command("reset-device", &(256u32, 2u32, false).to_variant()).is_err());
         assert!(command("reset-device", &(5u32, 300u32, false).to_variant()).is_err());
         assert!(command("reset-device", &"5:2".to_variant()).is_err());
+    }
+
+    #[test]
+    fn switch_output_action_takes_a_side_or_toggles() {
+        for (text, side) in [
+            ("toggle", None),
+            ("headset", Some(OutputSide::Headset)),
+            ("speakers", Some(OutputSide::Speakers)),
+        ] {
+            assert!(matches!(
+                command("switch-output", &text.to_variant()).unwrap(),
+                AppCommand::SwitchOutput { side: parsed } if parsed == side
+            ));
+        }
+        assert!(command("switch-output", &"left".to_variant()).is_err());
+        assert!(command("switch-output", &1u32.to_variant()).is_err());
     }
 
     #[test]

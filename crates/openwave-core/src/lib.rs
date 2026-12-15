@@ -3,6 +3,7 @@ pub mod effects;
 pub mod health;
 pub mod i18n;
 pub mod model;
+pub mod output_switch;
 pub mod profiles;
 pub mod protocol;
 pub mod routing;

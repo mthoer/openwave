@@ -6,12 +6,24 @@ use glib::{
     Variant,
     variant::{ObjectPath, StaticVariantType, ToVariant},
 };
-use openwave_core::model::{AppSnapshot, Lifecycle, OperationError, Result, UnitId};
+use openwave_core::{
+    model::{AppSnapshot, Lifecycle, OperationError, OutputSnapshot, Result, UnitId},
+    output_switch::{OutputSide, OutputSwitch},
+};
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
     rc::Rc,
+    sync::Arc,
 };
+
+/// Menu item ids, in the order the menu lists them.
+const OPEN: i32 = 1;
+const MUTE: i32 = 2;
+const SEPARATOR: i32 = 3;
+const QUIT: i32 = 4;
+const SWITCH_OUTPUT: i32 = 5;
+const ITEMS: [i32; 5] = [OPEN, MUTE, SWITCH_OUTPUT, SEPARATOR, QUIT];
 
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 const WATCHER_PATH: &str = "/StatusNotifierWatcher";
@@ -62,6 +74,8 @@ type Properties = BTreeMap<String, Variant>;
 pub struct TrayCallbacks {
     pub open: Rc<dyn Fn()>,
     pub toggle_mute: Rc<dyn Fn(UnitId)>,
+    /// Runs commands such as the output switch through the app's controller.
+    pub submit: crate::Submit,
     pub quit: Rc<dyn Fn()>,
     pub host_changed: Rc<dyn Fn(bool)>,
 }
@@ -99,6 +113,8 @@ struct Presentation {
     label: String,
     selected: Option<UnitId>,
     enabled: bool,
+    output_label: String,
+    output_enabled: bool,
 }
 
 /// Keep meter-only snapshots allocation-free on the tray path.
@@ -107,6 +123,9 @@ struct PresentationInputs {
     selected: Option<UnitId>,
     black: bool,
     writable: bool,
+    outputs: Arc<Vec<OutputSnapshot>>,
+    default_output: Option<String>,
+    switch_choices: (String, String),
 }
 
 impl PresentationInputs {
@@ -115,6 +134,10 @@ impl PresentationInputs {
             && self.black == (snapshot.preferences.tray_icon_color == "black")
             && self.writable
                 == matches!(snapshot.lifecycle, Lifecycle::Starting | Lifecycle::Running)
+            && Arc::ptr_eq(&self.outputs, &snapshot.outputs)
+            && self.default_output == snapshot.default_output
+            && self.switch_choices.0 == snapshot.preferences.headset_output
+            && self.switch_choices.1 == snapshot.preferences.speaker_output
             && self.units.len() == snapshot.units.len()
             && self
                 .units
@@ -135,6 +158,12 @@ impl PresentationInputs {
             selected: snapshot.selected_unit,
             black: snapshot.preferences.tray_icon_color == "black",
             writable: matches!(snapshot.lifecycle, Lifecycle::Starting | Lifecycle::Running),
+            outputs: snapshot.outputs.clone(),
+            default_output: snapshot.default_output.clone(),
+            switch_choices: (
+                snapshot.preferences.headset_output.clone(),
+                snapshot.preferences.speaker_output.clone(),
+            ),
         }
     }
 }
@@ -207,13 +236,28 @@ impl Presentation {
                 trf("{count} other connected devices are muted", count)
             });
         }
+        let writable = matches!(snapshot.lifecycle, Lifecycle::Starting | Lifecycle::Running);
+        let target = OutputSwitch::resolve(
+            &snapshot.outputs,
+            snapshot.default_output.as_deref(),
+            &snapshot.preferences.headset_output,
+            &snapshot.preferences.speaker_output,
+        )
+        .toggle_target();
+        let output_label = match target {
+            Some(OutputSide::Headset) => tr("Switch to headset"),
+            Some(OutputSide::Speakers) => tr("Switch to speakers"),
+            None => tr("Switch output (choose speakers in OpenWave)"),
+        }
+        .to_owned();
         Self {
             icon,
             tooltip,
             label,
             selected: selected.map(|unit| unit.id),
-            enabled: enabled
-                && matches!(snapshot.lifecycle, Lifecycle::Starting | Lifecycle::Running),
+            enabled: enabled && writable,
+            output_label,
+            output_enabled: target.is_some() && writable,
         }
     }
 }
@@ -296,7 +340,7 @@ impl Tray {
         }
         *self.inner.inputs.borrow_mut() = Some(PresentationInputs::capture(snapshot));
         let next = Presentation::from_snapshot(snapshot);
-        let (icon, tooltip, menu) = {
+        let (icon, tooltip, mute, switch) = {
             let previous = self.inner.state.borrow();
             if *previous == next {
                 return;
@@ -305,8 +349,11 @@ impl Tray {
                 previous.icon != next.icon,
                 previous.tooltip != next.tooltip,
                 previous.label != next.label || previous.enabled != next.enabled,
+                previous.output_label != next.output_label
+                    || previous.output_enabled != next.output_enabled,
             )
         };
+        let menu = mute || switch;
         *self.inner.state.borrow_mut() = next;
         if menu {
             self.inner.rebuild_menu();
@@ -321,18 +368,19 @@ impl Tray {
             self.inner.emit(ITEM_PATH, ITEM, "NewToolTip", None);
         }
         if menu {
-            let properties = self
-                .inner
-                .menu
-                .borrow()
-                .get(&2)
-                .cloned()
-                .unwrap_or_default();
+            let changed: Vec<(i32, Properties)> = [(MUTE, mute), (SWITCH_OUTPUT, switch)]
+                .into_iter()
+                .filter(|(_, changed)| *changed)
+                .map(|(id, _)| {
+                    let properties = self.inner.menu.borrow().get(&id).cloned();
+                    (id, properties.unwrap_or_default())
+                })
+                .collect();
             self.inner.emit(
                 MENU_PATH,
                 MENU,
                 "ItemsPropertiesUpdated",
-                Some(&(vec![(2_i32, properties)], Vec::<(i32, Vec<String>)>::new()).to_variant()),
+                Some(&(changed, Vec::<(i32, Vec<String>)>::new()).to_variant()),
             );
         }
     }
@@ -625,6 +673,16 @@ impl Inner {
                     glib::idle_add_local_once(move || callback(unit));
                 }
             }
+            SWITCH_OUTPUT => {
+                if self.state.borrow().output_enabled {
+                    let submit = self.callbacks.submit.clone();
+                    glib::idle_add_local_once(move || {
+                        submit(openwave_runtime::controller::AppCommand::SwitchOutput {
+                            side: None,
+                        })
+                    });
+                }
+            }
             4 => {
                 let callback = self.callbacks.quit.clone();
                 glib::idle_add_local_once(move || callback());
@@ -676,6 +734,14 @@ impl Inner {
                 .into(),
             ),
             (4, item(tr("Quit"), true, "application-exit-symbolic")),
+            (
+                SWITCH_OUTPUT,
+                item(
+                    &state.output_label,
+                    state.output_enabled,
+                    "audio-speakers-symbolic",
+                ),
+            ),
         ]
         .into();
     }
@@ -735,7 +801,8 @@ impl Inner {
 
     fn layout(&self, id: i32, depth: i32, requested: &[String]) -> Variant {
         let children: Vec<Variant> = if id == 0 && depth != 0 {
-            (1..=4)
+            ITEMS
+                .into_iter()
                 .map(|child| self.layout(child, 0, requested))
                 .collect()
         } else {
@@ -759,7 +826,7 @@ impl Inner {
                     .get::<(Vec<i32>, Vec<String>)>()
                     .map(|(ids, requested)| {
                         let ids = if ids.is_empty() {
-                            (0..=4).collect()
+                            [0].into_iter().chain(ITEMS).collect()
                         } else {
                             ids
                         };
@@ -791,7 +858,10 @@ impl Inner {
             }
             "AboutToShow" => params.get::<(i32,)>().map(|_| (false,).to_variant()),
             "AboutToShowGroup" => params.get::<(Vec<i32>,)>().map(|(ids,)| {
-                let errors: Vec<i32> = ids.into_iter().filter(|id| !(0..=4).contains(id)).collect();
+                let errors: Vec<i32> = ids
+                    .into_iter()
+                    .filter(|id| *id != 0 && !ITEMS.contains(id))
+                    .collect();
                 (Vec::<i32>::new(), errors).to_variant()
             }),
             _ => {
@@ -838,6 +908,64 @@ mod tests {
             None => unit.state = Observation::Unknown(OperationError::unavailable("no read")),
         }
         unit
+    }
+
+    fn speakers_and_wave(default: &str) -> AppSnapshot {
+        let output = |name: &str, wave: bool| OutputSnapshot {
+            identity: openwave_core::model::NodeIdentity {
+                server_cookie: 1,
+                object_serial: name.into(),
+            },
+            node_id: 1,
+            node_name: name.into(),
+            name: name.into(),
+            priority: 0,
+            is_wave: wave,
+            properties: Default::default(),
+        };
+        let mut preferences = openwave_core::model::Preferences::default();
+        preferences.speaker_output = "speakers".into();
+        AppSnapshot {
+            outputs: Arc::new(vec![output("wave", true), output("speakers", false)]),
+            default_output: Some(default.into()),
+            preferences: Arc::new(preferences),
+            ..AppSnapshot::default()
+        }
+    }
+
+    #[test]
+    fn the_output_entry_names_the_other_side_once_speakers_are_chosen() {
+        let unset = Presentation::from_snapshot(&snapshot(vec![], None));
+        assert_eq!(
+            unset.output_label,
+            tr("Switch output (choose speakers in OpenWave)")
+        );
+        assert!(!unset.output_enabled);
+        let headset = Presentation::from_snapshot(&speakers_and_wave("wave"));
+        assert_eq!(headset.output_label, tr("Switch to speakers"));
+        assert!(headset.output_enabled);
+        let speakers = Presentation::from_snapshot(&speakers_and_wave("speakers"));
+        assert_eq!(speakers.output_label, tr("Switch to headset"));
+        let mut stopped = speakers_and_wave("speakers");
+        stopped.lifecycle = Lifecycle::Stopped;
+        assert!(!Presentation::from_snapshot(&stopped).output_enabled);
+        // A new default output or choice is a new input; the same snapshot is not.
+        let inputs = PresentationInputs::capture(&speakers_and_wave("wave"));
+        let mut same = speakers_and_wave("wave");
+        same.outputs = inputs.outputs.clone();
+        assert!(inputs.matches(&same));
+        let mut moved = same.clone();
+        moved.default_output = Some("speakers".into());
+        assert!(!inputs.matches(&moved));
+        let mut rechosen = same.clone();
+        let mut preferences = (*rechosen.preferences).clone();
+        preferences.headset_output = "speakers".into();
+        rechosen.preferences = Arc::new(preferences);
+        assert!(!inputs.matches(&rechosen));
+        assert!(
+            !inputs.matches(&speakers_and_wave("wave")),
+            "a new graph sample"
+        );
     }
 
     #[test]
@@ -1049,12 +1177,14 @@ mod tests {
             return;
         };
         let counter = || Rc::new(Cell::new(0u32));
-        let (opened, toggled, quit, hosted) = (counter(), counter(), counter(), counter());
-        let (o, t, q, h) = (
+        let (opened, toggled, quit, hosted, switched) =
+            (counter(), counter(), counter(), counter(), counter());
+        let (o, t, q, h, s) = (
             opened.clone(),
             toggled.clone(),
             quit.clone(),
             hosted.clone(),
+            switched.clone(),
         );
         let tray = Tray::new(
             bus.connect(),
@@ -1062,6 +1192,13 @@ mod tests {
             TrayCallbacks {
                 open: Rc::new(move || o.set(o.get() + 1)),
                 toggle_mute: Rc::new(move |_| t.set(t.get() + 1)),
+                submit: Rc::new(move |command| {
+                    assert!(matches!(
+                        command,
+                        openwave_runtime::controller::AppCommand::SwitchOutput { side: None }
+                    ));
+                    s.set(s.get() + 1)
+                }),
                 quit: Rc::new(move || q.set(q.get() + 1)),
                 host_changed: Rc::new(move |active| {
                     if active {
@@ -1149,7 +1286,7 @@ mod tests {
             (0i32, -1i32, Vec::<String>::new()).to_variant(),
         )
         .unwrap();
-        assert_eq!(layout.child_value(1).child_value(2).n_children(), 4);
+        assert_eq!(layout.child_value(1).child_value(2).n_children(), 5);
         menu(
             "GetLayout",
             (2i32, 0i32, vec!["label".to_owned()]).to_variant(),
@@ -1179,6 +1316,28 @@ mod tests {
         menu("AboutToShow", (0i32,).to_variant()).unwrap();
         let group = menu("AboutToShowGroup", (vec![0i32, 9],).to_variant()).unwrap();
         assert_eq!(group.child_value(1).get::<Vec<i32>>().unwrap(), [9]);
+        // The output entry runs only while it has somewhere to switch to.
+        let click = |id: i32| {
+            menu(
+                "Event",
+                (id, "clicked", 0i32.to_variant(), 0u32).to_variant(),
+            )
+            .unwrap();
+        };
+        click(SWITCH_OUTPUT);
+        tray.update(&speakers_and_wave("wave"));
+        click(SWITCH_OUTPUT);
+        until(|| switched.get() == 1);
+        let label = menu("GetProperty", (SWITCH_OUTPUT, "label").to_variant()).unwrap();
+        assert_eq!(
+            label
+                .child_value(0)
+                .as_variant()
+                .unwrap()
+                .get::<String>()
+                .unwrap(),
+            tr("Switch to speakers")
+        );
         for event in ["hovered", "clicked"] {
             menu("Event", (4i32, event, 0i32.to_variant(), 0u32).to_variant()).unwrap();
         }

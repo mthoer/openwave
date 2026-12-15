@@ -2,7 +2,10 @@ use openwave_core::{calibration::Metrics, model::*};
 use openwave_runtime::{
     calibration::CalibrationEvent,
     controller::*,
-    mixer::{GraphBackend, GraphSnapshot, Mixer, MixerEvent, MixerObservation, RoutingChild},
+    mixer::{
+        DefaultOutputRequest, GraphBackend, GraphSnapshot, Mixer, MixerEvent, MixerObservation,
+        RoutingChild, default_output_commands,
+    },
     uninstall::{UninstallPlan, UninstallResult},
 };
 use serde_json::json;
@@ -48,9 +51,19 @@ struct ScriptedGraph {
     samples: mpsc::Receiver<Result<GraphSnapshot>>,
     last: GraphSnapshot,
     attempts: mpsc::Sender<(NodeIdentity, bool)>,
+    defaults: mpsc::Sender<DefaultOutputRequest>,
     fail: Arc<AtomicBool>,
 }
 impl GraphBackend for ScriptedGraph {
+    fn set_default_output(&mut self, request: &DefaultOutputRequest) -> Result<String> {
+        self.defaults.send(request.clone()).unwrap();
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(OperationError::unavailable(
+                "injected default write failure",
+            ));
+        }
+        Ok(request.sink.replace("iec958", "analog"))
+    }
     fn snapshot(&mut self) -> Result<GraphSnapshot> {
         match self.samples.recv_timeout(Duration::from_secs(5)) {
             Ok(Ok(graph)) => {
@@ -116,17 +129,20 @@ struct GraphRig {
     samples: Option<mpsc::Sender<Result<GraphSnapshot>>>,
     events: mpsc::Receiver<MixerEvent>,
     attempts: mpsc::Receiver<(NodeIdentity, bool)>,
+    defaults: mpsc::Receiver<DefaultOutputRequest>,
     fail: Arc<AtomicBool>,
 }
 impl GraphRig {
     fn new() -> Self {
         let (samples, receiver) = mpsc::channel();
         let (send, attempts) = mpsc::channel();
+        let (written, defaults) = mpsc::channel();
         let fail = Arc::new(AtomicBool::new(false));
         let backend = ScriptedGraph {
             samples: receiver,
             last: graph(false, true, 100),
             attempts: send,
+            defaults: written,
             fail: fail.clone(),
         };
         let (mixer, events) = Mixer::start_with_backend(
@@ -140,6 +156,7 @@ impl GraphRig {
             samples: Some(samples),
             events,
             attempts,
+            defaults,
             fail,
         }
     }
@@ -820,4 +837,144 @@ fn unknown_graph_cannot_infer_vendor_binding_or_offer_cached_capture_rows() {
         controller.outcome(id),
         CommandOutcome::Applied { .. }
     ));
+}
+
+#[test]
+fn a_default_output_switch_applies_once_on_the_next_full_pass() {
+    let rig = GraphRig::new();
+    rig.mixer
+        .set_desired(1, Arc::new(DesiredState::default()), Default::default())
+        .unwrap();
+    assert_eq!(rig.sample(Ok(graph(false, false, 100))).default_sink, None);
+    let request = DefaultOutputRequest {
+        sink: "wave.iec958-stereo".into(),
+        analog_card: Some("card_wave".into()),
+    };
+    rig.mixer.set_default_output(request.clone()).unwrap();
+    let switched = rig.sample(Ok(graph(false, false, 100)));
+    assert_eq!(switched.default_sink.as_deref(), Some("wave.analog-stereo"));
+    assert!(switched.errors.is_empty(), "{:?}", switched.errors);
+    assert_eq!(
+        rig.defaults.try_iter().collect::<Vec<_>>(),
+        [request.clone()]
+    );
+
+    // Applied once: the next pass reports what the graph says.
+    assert_eq!(rig.sample(Ok(graph(false, false, 100))).default_sink, None);
+    assert!(rig.defaults.try_recv().is_err());
+
+    // A graph outage keeps the switch queued; a failed write is reported.
+    rig.mixer.set_default_output(request.clone()).unwrap();
+    rig.sample(Err(unavailable()));
+    assert!(rig.defaults.try_recv().is_err(), "nothing written blind");
+    rig.fail.store(true, Ordering::SeqCst);
+    let failed = rig.sample(Ok(graph(false, false, 100)));
+    assert!(
+        failed
+            .errors
+            .iter()
+            .any(|issue| issue.target == "default output"),
+        "{:?}",
+        failed.errors
+    );
+    assert_eq!(rig.defaults.try_iter().count(), 1);
+}
+
+#[test]
+fn a_stopped_mixer_refuses_a_default_output_switch() {
+    let mut rig = GraphRig::new();
+    rig.samples.take();
+    rig.mixer.stop().unwrap();
+    let error = rig
+        .mixer
+        .set_default_output(DefaultOutputRequest {
+            sink: "speakers".into(),
+            analog_card: None,
+        })
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::Frozen);
+}
+
+#[test]
+fn default_output_commands_switch_a_digital_card_to_analog_first() {
+    let metadata = |sink: &str| {
+        (
+            "pw-metadata",
+            vec![
+                "-n".to_owned(),
+                "default".into(),
+                "0".into(),
+                "default.configured.audio.sink".into(),
+                json!({ "name": sink }).to_string(),
+                "Spa:String:JSON".into(),
+            ],
+        )
+    };
+    let plain = DefaultOutputRequest {
+        sink: "g560.analog-stereo".into(),
+        analog_card: None,
+    };
+    assert_eq!(
+        default_output_commands(&plain, &json!(null)).unwrap(),
+        (
+            "g560.analog-stereo".into(),
+            vec![metadata("g560.analog-stereo")]
+        )
+    );
+    let cards = |active: &str| {
+        json!([
+            {"name": "other", "active_profile": "off", "profiles": {}},
+            {"name": "card_wave", "active_profile": active, "profiles": {
+                "output:analog-stereo+input:mono-fallback": {},
+                "output:iec958-stereo+input:mono-fallback": {},
+                "off": {}
+            }}
+        ])
+    };
+    let digital = DefaultOutputRequest {
+        sink: "alsa_output.wave.iec958-stereo".into(),
+        analog_card: Some("card_wave".into()),
+    };
+    assert_eq!(
+        default_output_commands(&digital, &cards("output:iec958-stereo+input:mono-fallback"))
+            .unwrap(),
+        (
+            "alsa_output.wave.analog-stereo".into(),
+            vec![
+                (
+                    "pactl",
+                    vec![
+                        "set-card-profile".to_owned(),
+                        "card_wave".into(),
+                        "output:analog-stereo+input:mono-fallback".into(),
+                    ]
+                ),
+                metadata("alsa_output.wave.analog-stereo"),
+            ]
+        )
+    );
+    // Already analog, or no analog twin: the profile stays.
+    for active in ["output:analog-stereo+input:mono-fallback", "pro-audio"] {
+        assert_eq!(
+            default_output_commands(&digital, &cards(active)).unwrap(),
+            (digital.sink.clone(), vec![metadata(&digital.sink)])
+        );
+    }
+    let gone = DefaultOutputRequest {
+        analog_card: Some("unplugged".into()),
+        ..digital.clone()
+    };
+    assert!(default_output_commands(&gone, &cards("off")).is_err());
+    assert!(default_output_commands(&gone, &json!({})).is_err());
+    let nameless = DefaultOutputRequest {
+        sink: "nosuffix".into(),
+        analog_card: Some("card_wave".into()),
+    };
+    assert!(
+        default_output_commands(
+            &nameless,
+            &cards("output:iec958-stereo+input:mono-fallback")
+        )
+        .is_err()
+    );
 }

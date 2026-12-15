@@ -178,6 +178,7 @@ impl Backend for FixtureBackend {
                 fixture_state(&self.state).resets.push(unit);
                 Ok(())
             }
+            BackendCommand::DefaultOutput(_) => Err(self.forbidden("default output")),
             BackendCommand::Activate => Err(self.forbidden("activation")),
         }
     }
@@ -357,6 +358,8 @@ impl Rig {
                             maximized: None,
                             offered_capture_nodes: None,
                             tray_icon_color: None,
+                            headset_output: None,
+                            speaker_output: None,
                         },
                     }
             ) || matches!(&command, AppCommand::AddSource { source }

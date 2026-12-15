@@ -30,6 +30,7 @@ OpenWave is an open-source, reverse-engineered alternative to Elgato Wave Link f
 - **Hotplug and capture readiness** — Adding or removing a device preserves other connected units. The daemon maintains a keepalive per Wave input; the mixer requires raw capture readiness before Wave playback.
 - **Channel-strip console** — Each source is a strip with its icon, input trim and meter, and one vertical send fader per mix. Mixes are colour-coded, and their master faders and output choice form a docked output section.
 - **Dynamic mixing** — Add application or hardware sources, independent mixes, per-send levels and outputs, with published capture inputs for OBS and voice applications.
+- **Headset/speaker switch** — One header-bar or tray click moves the system output between the Wave's headphone jack and your speakers. A Wave left on its digital (IEC958) profile is moved back to analog first.
 - **Scenes and remote controls** — Recall matrix levels and serial-bound hardware settings, or control the running app through typed session-bus actions. Scenes never include phantom power.
 - **Capture DSP** — Low cut, gate, compression, EQ, delay and optional mono, with cancellable raw-input calibration and explicit proposal acceptance.
 - **System tray and setup** — Keep OpenWave in the background, configure login preferences, and manage native USB/audio integration. Health monitoring is observation-only unless daemon recovery is explicitly enabled.
@@ -177,6 +178,18 @@ openwave --hide
 From a built checkout, use `./target/debug/openwave --hide`. A hidden launch requires a working tray host; without one, the window remains available.
 
 Open **Application menu → Settings → Tray icon color** to choose **White** (the default) or **Black** for your panel. The choice is saved across launches. When a connected microphone is muted, the tray icon turns **red**; after unmuting, it returns to your selected color. A disconnected device keeps the selected color, with its disconnected status shown in the tooltip.
+
+### Switch between headset and speakers
+
+The button next to **Scenes** shows where the system output (the one games, browsers and players follow) currently plays: **Headset**, **Speakers** or **Other output**. Click it to switch to the other side; the tray menu offers the same as **Switch to speakers / Switch to headset**.
+
+Open the arrow beside the button once to choose both sides. **Headset** defaults to *Automatic*, the analog output of the connected Wave; **Speakers** starts unset, so pick your speakers there. Desktop pickers often list a Wave twice, as analog and digital (IEC958) output, and only the analog one reaches the headphone jack; the switch always targets analog and moves a Wave's card back to its analog profile, keeping the microphone. Mix outputs are not changed.
+
+While OpenWave runs (window or tray), the switch is also a session-bus action, for example for a global shortcut:
+
+```bash
+gapplication action com.github.openwave switch-output "'toggle'"   # or 'headset', 'speakers'
+```
 
 ### Reload the interface
 

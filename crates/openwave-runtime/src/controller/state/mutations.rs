@@ -1,5 +1,11 @@
 use super::*;
-use openwave_core::{effects, model::SourceKind};
+use crate::mixer::DefaultOutputRequest;
+use openwave_core::{
+    effects,
+    i18n::tr,
+    model::SourceKind,
+    output_switch::{self, OutputSide, OutputSwitch},
+};
 
 impl Controller {
     pub(super) fn apply(&mut self, id: CommandId, command: AppCommand) {
@@ -393,6 +399,32 @@ impl Controller {
                 let unit = snapshot.id;
                 self.backend.dispatch(BackendCommand::ResetDevice(unit))?;
             }
+            AppCommand::SwitchOutput { side } => {
+                let preferences = self.store.preferences.value();
+                let switch = OutputSwitch::resolve(
+                    &self.view.outputs,
+                    self.view.default_output.as_deref(),
+                    &preferences.headset_output,
+                    &preferences.speaker_output,
+                );
+                let side = side.or_else(|| switch.toggle_target()).ok_or_else(|| {
+                    OperationError::unavailable(tr("Pick the speakers for the output switch first"))
+                })?;
+                let output = switch.output(side).ok_or_else(|| {
+                    OperationError::unavailable(match side {
+                        OutputSide::Headset => tr("The headset output is not connected"),
+                        OutputSide::Speakers => tr("The speaker output is not connected"),
+                    })
+                })?;
+                let request = DefaultOutputRequest {
+                    sink: output.node_name.clone(),
+                    analog_card: output_switch::needs_analog_profile(output)
+                        .then(|| output_switch::card_name(output).map(str::to_owned))
+                        .flatten(),
+                };
+                self.backend
+                    .dispatch(BackendCommand::DefaultOutput(request))?;
+            }
             AppCommand::SetGainLock { locked } => {
                 let mut preferences = self.store.preferences.value().clone();
                 preferences.gain_locked = locked;
@@ -423,6 +455,14 @@ impl Controller {
                 }
                 if let Some(enabled) = changes.usb_reset_on_silence {
                     preferences.usb_reset_on_silence = enabled;
+                }
+                if let Some(choice) = changes.headset_output {
+                    output_switch::validate_choice(OutputSide::Headset, &choice)?;
+                    preferences.headset_output = choice;
+                }
+                if let Some(choice) = changes.speaker_output {
+                    output_switch::validate_choice(OutputSide::Speakers, &choice)?;
+                    preferences.speaker_output = choice;
                 }
                 self.store.preferences.replace(preferences)?;
                 self.view.preferences = Arc::new(self.store.preferences.value().clone());
